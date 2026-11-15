@@ -223,6 +223,38 @@ prometheus_scrape_configs:
   - job_name: "immich"
     static_configs:
       - targets: "{{ monitoring_immich_targets }}"
+    # What: fold the queue/job name out of Immich's metric NAMES into labels:
+    #   immich_queues_<q>_active          -> immich_queue_active{queue="<q>"}
+    #   immich_queues_<q>_completed_total -> immich_queue_completed_total{queue=}
+    #   immich_jobs_<job>_<status>_total  -> immich_job_runs_total{immich_job=,status=}
+    # Why: Immich emits one metric per queue/job (server/src/services/
+    #   telemetry.service.ts), and rate() drops __name__ — so without this the
+    #   Immich dashboard (files/grafana-dashboards/immich.json) can't graph
+    #   per-queue throughput or failures. `immich_job`, not `job`: `job` is the
+    #   scrape-job label.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "immich_queues_(.+)_(active|completed(?:_total)?)"
+        target_label: queue
+      - source_labels: [__name__]
+        regex: "immich_queues_(.+)_active"
+        target_label: __name__
+        replacement: immich_queue_active
+      - source_labels: [__name__]
+        regex: "immich_queues_(.+)_completed(?:_total)?"
+        target_label: __name__
+        replacement: immich_queue_completed_total
+      - source_labels: [__name__]
+        regex: "immich_jobs_(.+)_(success|failed|skipped)(?:_total)?"
+        target_label: immich_job
+      - source_labels: [__name__]
+        regex: "immich_jobs_(.+)_(success|failed|skipped)(?:_total)?"
+        target_label: status
+        replacement: "$2"
+      - source_labels: [__name__]
+        regex: "immich_jobs_(.+)_(success|failed|skipped)(?:_total)?"
+        target_label: __name__
+        replacement: immich_job_runs_total
   # Blackbox multi-target: each target URL is passed to the exporter as
   # __param_target; instance becomes the URL; probe_kind labels app vs edge so
   # the liveness alert can exclude forward-auth (edge) targets.
