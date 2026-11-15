@@ -12,7 +12,9 @@
 # Images — pinned upstream tags (never :release, per repo convention)
 # ============================================================================
 # Immich release. Releases: https://github.com/immich-app/immich/releases
-immich_version: "v3.0.3"
+# Bumped v3.0.3 -> v3.4.1 before first deploy (nothing running yet, so no
+# upgrade path to worry about) to start on current upstream.
+immich_version: "v3.4.1"
 
 immich_server_image: "ghcr.io/immich-app/immich-server:{{ immich_version }}"
 
@@ -24,7 +26,7 @@ immich_ml_image: "ghcr.io/immich-app/immich-machine-learning:{{ immich_version }
 # valkey (Redis-compatible) — pinned by digest in upstream's docker-compose.yml
 # template (immich-docker-compose.yml at repo root); kept as the same
 # immutable digest here rather than a floating tag.
-immich_redis_image: "docker.io/valkey/valkey:9@sha256:4963247afc4cd33c7d3b2d2816b9f7f8eeebab148d29056c2ca4d7cbc966f2d9"
+immich_redis_image: "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
 
 # Immich's own Postgres image (pgvector + VectorChord, --data-checksums) —
 # pinned by digest, matching the upstream template. Do NOT swap for a stock

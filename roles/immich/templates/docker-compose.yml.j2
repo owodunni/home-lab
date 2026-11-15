@@ -55,6 +55,10 @@ services:
       - /dev/bus/usb:/dev/bus/usb
     env_file:
       - .env
+    environment:
+      # Upstream v3.4.1 compose pins the ML model revision to v2; without it
+      # the service may pull a different default model set than upstream tests.
+      MACHINE_LEARNING_MODEL_REVISION: v2
     # OpenVINO-accelerated face detection + CLIP smart search on valen's Intel
     # iGPU — matches upstream's docker/hwaccel.ml.yml "openvino" entry.
     devices:
@@ -75,7 +79,8 @@ services:
     container_name: immich-redis
     restart: unless-stopped
     healthcheck:
-      test: redis-cli ping || exit 1
+      # Upstream v3.4.1: assert the PONG reply, not just a zero exit code.
+      test: redis-cli ping | grep -q PONG || exit 1
 
   database:
     image: {{ immich_db_image }}
@@ -88,6 +93,8 @@ services:
       # Required by Immich's postgres image (pgvector/VectorChord); see
       # design spec "Placement" — never over NFS/the pool.
       POSTGRES_INITDB_ARGS: "--data-checksums"
+      # Upstream v3.4.1: tunes Postgres for SSD (valen's DB is on NVMe).
+      DB_STORAGE_TYPE: SSD
     volumes:
       # Local NVMe bind mount — never the pool, never NFS. See
       # immich_db_data_location's comment in group_vars/immich/main.yml.
