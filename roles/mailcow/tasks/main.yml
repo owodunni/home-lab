@@ -26,16 +26,33 @@
     update_cache: true
     cache_valid_time: 86400 # 24h — skip refresh if cache is recent
 
+- name: Read the currently checked-out mailcow tag
+  # Empty on a first deploy (no checkout yet) -> the clone below runs.
+  # noqa: the git module has no read-only "which tag is checked out" mode.
+  ansible.builtin.command: # noqa: command-instead-of-module
+    cmd: git -C {{ mailcow_dir }} describe --tags --exact-match
+  register: mailcow_current_tag
+  changed_when: false
+  failed_when: false
+
 - name: Clone mailcow-dockerized at the pinned tag
-  # Idempotent over an existing checkout: the git module only fetches/checks
-  # out when the working tree isn't already at mailcow_version. Upgrading
-  # mailcow is a deliberate mailcow_version bump + re-run (design spec
+  # WHAT: only touch the checkout when mailcow_version differs from what is
+  #   checked out (update: false otherwise), and force on that update.
+  # WHY: postfix-mailcow appends runtime overrides (postscreen_dnsbl_sites,
+  #   myhostname) to the git-TRACKED data/conf/postfix/main.cf on every start,
+  #   so after the first deploy the tree is always "modified" and the git
+  #   module with force: false fails every re-run — even with nothing to update.
+  #   On a version bump, force discards those generated lines; postfix rewrites
+  #   them when the stack restarts below.
+  # RESOLVES: "Local modifications exist in the destination" on redeploy.
+  # Upgrading stays a deliberate mailcow_version bump + re-run (design spec
   # "Upgrade discipline"), replacing mailcow's own update.sh self-update.
   ansible.builtin.git:
     repo: https://github.com/mailcow/mailcow-dockerized.git
     dest: "{{ mailcow_dir }}"
     version: "{{ mailcow_version }}"
-    force: false
+    update: "{{ mailcow_current_tag.stdout != mailcow_version }}"
+    force: true
   register: mailcow_git_clone
 
 - name: Create the vmail directory on the MergerFS pool

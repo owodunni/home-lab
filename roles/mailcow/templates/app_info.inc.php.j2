@@ -8,7 +8,7 @@
   $MAILCOW_GIT_OWNER="mailcow";
   $MAILCOW_GIT_REPO="mailcow-dockerized";
   $MAILCOW_GIT_URL="https://github.com/mailcow/mailcow-dockerized";
-  $MAILCOW_GIT_COMMIT="{{ mailcow_git_clone.after | default('') }}";
+  $MAILCOW_GIT_COMMIT="{{ mailcow_git_clone.after | default(mailcow_git_clone.before) | default('') }}";
   $MAILCOW_GIT_COMMIT_DATE="";
   $MAILCOW_BRANCH="{{ mailcow_version }}";
   $MAILCOW_UPDATEDAT={{ ansible_date_time.epoch }};
