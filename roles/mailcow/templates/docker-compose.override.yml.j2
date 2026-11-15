@@ -97,6 +97,19 @@ services:
 {% endfor %}
 
 volumes:
+  # Upstream declares vmail-vol-1 as a plain named volume (NVMe); Compose merges
+  # this over it so the mail store is bind-backed by the MergerFS pool instead
+  # (group_vars/mailcow/main.yml mailcow_vmail_dir). Same volume name, so the
+  # volumes-backup mount and restic_volumes restore keep working unchanged. The
+  # directory must exist before `up` (the role creates it); Dovecot chowns it
+  # to vmail:vmail itself on start.
+  vmail-vol-1:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: "{{ mailcow_vmail_dir }}"
+
   # New volume, not declared by upstream — shared between db-dump (writes the
   # dump) and db-backup (reads it for restic). The named volumes referenced
   # above by volumes-backup (vmail-vol-1, crypt-vol-1, ...) are ALREADY

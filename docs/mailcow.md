@@ -22,7 +22,8 @@ Vendor reference guides used while building this: `install-mailcow.md`,
 | Concern | Where |
 |---|---|
 | App (mailcow's own compose project) | `valen`, `/opt/mailcow-dockerized` (cloned, not authored here) |
-| vmail, MariaDB, Redis, Rspamd | mailcow's own Docker named volumes, on the NVMe root — **not** the MergerFS pool |
+| vmail (Maildir) | `vmail-vol-1`, bind-backed by `/mnt/storage/mailcow/vmail` on the **MergerFS pool** (`mailcow_vmail_dir`) — SnapRAID-protected, local FUSE (not NFS) |
+| MariaDB, Redis, Rspamd, Dovecot index | mailcow's own Docker named volumes on the NVMe root (random-IO/mmap heavy; Dovecot's index must not sit on FUSE) |
 | Web UI / SOGo webmail | loopback `127.0.0.1:8090`, proxied by Traefik at `mail.jardoole.xyz` (plus `autoconfig`/`autodiscover.jardoole.xyz` — mailcow's nginx serves those client-autoconfig endpoints on the same port, distinguished by Host header) |
 | SMTP (inbound MX) | `25/tcp`, public (UniFi port-forward) |
 | SMTPS / submission / IMAPS | `465` / `587` / `993`, LAN + WireGuard only |

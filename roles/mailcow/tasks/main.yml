@@ -38,6 +38,17 @@
     force: false
   register: mailcow_git_clone
 
+- name: Create the vmail directory on the MergerFS pool
+  # Backing dir for vmail-vol-1 (see mailcow_vmail_dir). Docker's local bind
+  # driver fails `up` if it is missing. Ownership left to Dovecot, which chowns
+  # /var/vmail to vmail:vmail (uid 5000) on start.
+  ansible.builtin.file:
+    path: "{{ mailcow_vmail_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Create the TLS asset directory
   # data/ is gitignored upstream (pure runtime state), so the clone never
   # creates it — needed before both the cert-export script and mailcow's own

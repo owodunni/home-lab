@@ -30,11 +30,10 @@ mailcow_version: "2026-11"
 # override file and backup manifest still match. Only new config key:
 # NGINX_MAX_BODY_SIZE (below).
 
-# Where the role clones mailcow-dockerized and mailcow keeps ALL of its own
-# state (vmail, MariaDB, Redis, Rspamd — all in Docker named volumes on this
-# NVMe root, deliberately NOT the MergerFS pool: see design spec "Mail
-# storage" — Dovecot-over-NFS is a documented corruption/locking hazard and
-# maildir's millions of small files are the worst case for SnapRAID).
+# Where the role clones mailcow-dockerized and mailcow keeps its state. MariaDB,
+# Redis, Rspamd and the Dovecot INDEX volume stay in Docker named volumes on
+# this NVMe root (random-IO / mmap heavy, small). Only the mail itself
+# (vmail-vol-1) lives on the MergerFS pool, see mailcow_vmail_dir below.
 mailcow_dir: /opt/mailcow-dockerized
 
 # Compose project name (COMPOSE_PROJECT_NAME in mailcow.conf) — upstream's own
@@ -43,6 +42,19 @@ mailcow_dir: /opt/mailcow-dockerized
 # (vmail-vol-1 -> mailcowdockerized_vmail-vol-1), which the backup manifest's
 # volume_prefix below must match exactly for restores to hit the live volumes.
 mailcow_compose_project_name: mailcowdockerized
+
+# WHAT: vmail-vol-1 (the Maildir store) is bind-backed by this directory on the
+#   MergerFS pool instead of living on the NVMe root.
+# WHY: the pool is SnapRAID-protected with 11T of headroom, the NVMe is a single
+#   unprotected drive; the HDDs never spin down here (qBittorrent seeds
+#   constantly) so there is no spin-up latency cost. Safe for Dovecot because
+#   the pool is LOCAL MergerFS on valen (not NFS) with cache.files=partial
+#   (mmap works), and Dovecot's index/cache files (the part that hates FUSE) are
+#   on the separate vmail-index-vol-1, which stays on the NVMe.
+# RESOLVES: mail living on a single non-redundant disk. The backup manifest is
+#   unchanged: the volume keeps its name (mailcowdockerized_vmail-vol-1), only
+#   its backing store differs.
+mailcow_vmail_dir: "{{ mergerfs_mount_point }}/mailcow/vmail"
 
 # ============================================================================
 # Web UI hostname + reverse-proxy bindings
