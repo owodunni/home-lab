@@ -45,7 +45,13 @@ HTTP_BIND=127.0.0.1
 HTTPS_PORT={{ mailcow_https_port }}
 HTTPS_BIND=127.0.0.1
 
-HTTP_REDIRECT=y
+# WHAT: nginx does NOT redirect HTTP -> HTTPS.
+# WHY: Traefik terminates TLS and proxies to nginx over plain HTTP_PORT, so
+#   nginx sees every request as HTTP; with =y it 301s to https://<host>/,
+#   which re-enters Traefik and comes back as HTTP again — an infinite loop.
+#   The HTTP->HTTPS redirect is Traefik's job (web entrypoint), not nginx's.
+# RESOLVES: "The page isn't redirecting properly" on mail.{{ traefik_domain }}.
+HTTP_REDIRECT=n
 
 # New in 2026-11: max request size for SOGo/DAV/ActiveSync (UI/API stay 64m).
 NGINX_MAX_BODY_SIZE={{ mailcow_nginx_max_body_size }}
