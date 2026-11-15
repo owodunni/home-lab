@@ -100,6 +100,35 @@ immich_port: 2283
 # below).
 immich_hostname: "immich.{{ traefik_domain }}"
 
+# ---- Prometheus metrics ----------------------------------------------------
+# WHAT: Immich's OTEL metrics endpoints, enabled by IMMICH_TELEMETRY_INCLUDE=all
+#   (.env). Inside immich-server the api worker serves /metrics on 8081 and the
+#   microservices worker (jobs: thumbnails, ML, transcoding) on 8082. Published
+#   on the LAN as 9103/9104 — following the 91xx exporter range on valen
+#   (cadvisor 9101, igpu 9102) — because Prometheus runs on pi-cm5-1, not
+#   valen, so loopback won't do.
+# Keep in sync with monitoring_immich_targets in group_vars/monitoring/main.yml.
+# https://docs.immich.app/features/monitoring
+immich_api_metrics_port: 9103
+immich_microservices_metrics_port: 9104
+
+# Host firewall: only Prometheus may scrape. scope: docker because the ports
+# are Docker-published on 0.0.0.0 (DOCKER-USER chain, not ufw INPUT) — same
+# reasoning as cadvisor / the iGPU exporter.
+firewall_rules_immich_metrics:
+  - name: immich-api-metrics
+    port: "{{ immich_api_metrics_port }}"
+    proto: tcp
+    from: [monitoring_host]
+    scope: docker
+    comment: "Immich api worker metrics scrape (Docker-published port, bypasses ufw INPUT)"
+  - name: immich-microservices-metrics
+    port: "{{ immich_microservices_metrics_port }}"
+    proto: tcp
+    from: [monitoring_host]
+    scope: docker
+    comment: "Immich microservices worker metrics scrape (Docker-published port, bypasses ufw INPUT)"
+
 # ============================================================================
 # Database — non-secret identity (password is vault_immich_db_password)
 # ============================================================================

@@ -30,6 +30,10 @@ services:
       # it. No forward-auth middleware on the router — see immich_hostname's
       # comment in group_vars/immich/main.yml.
       - "127.0.0.1:{{ immich_port }}:2283"
+      # Metrics for Prometheus on pi-cm5-1 — LAN-published, restricted to the
+      # monitoring host by firewall_rules_immich_metrics (DOCKER-USER).
+      - "{{ immich_api_metrics_port }}:8081"
+      - "{{ immich_microservices_metrics_port }}:8082"
     # QuickSync hardware transcoding — matches upstream's
     # docker/hwaccel.transcoding.yml "quicksync" entry.
     devices:

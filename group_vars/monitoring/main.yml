@@ -53,6 +53,16 @@ monitoring_intel_gpu_targets:
   - "valen:9102"
 
 # ============================================================================
+# Immich metrics scrape targets (api + microservices workers)
+# Published by roles/immich on the [immich] host (valen). Keep in sync with
+# immich_api_metrics_port / immich_microservices_metrics_port in
+# group_vars/immich/main.yml.
+# ============================================================================
+monitoring_immich_targets:
+  - "valen:9103"
+  - "valen:9104"
+
+# ============================================================================
 # Blackbox exporter (HTTP front-door probes) — prometheus.prometheus role
 # What: Config for the blackbox_exporter on the [monitoring] host (deployed by
 #       blackbox-exporter.yml). It probes each routed service's HTTPS front door
@@ -210,6 +220,9 @@ prometheus_scrape_configs:
   - job_name: "intel_gpu"
     static_configs:
       - targets: "{{ monitoring_intel_gpu_targets }}"
+  - job_name: "immich"
+    static_configs:
+      - targets: "{{ monitoring_immich_targets }}"
   # Blackbox multi-target: each target URL is passed to the exporter as
   # __param_target; instance becomes the URL; probe_kind labels app vs edge so
   # the liveness alert can exclude forward-auth (edge) targets.

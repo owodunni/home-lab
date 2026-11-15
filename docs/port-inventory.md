@@ -80,6 +80,8 @@ directly), and the rule's purpose.
 | 9100 | tcp | host | monitoring_host (192.168.1.19) | Prometheus host metrics scrape (pi-cm5-1 only) |
 | 9101 | tcp | docker* | monitoring_host (192.168.1.19) | Per-container metrics scrape (Docker-published port, bypasses ufw INPUT) |
 | 9102 | tcp | docker* | monitoring_host (192.168.1.19) | iGPU transcode-load metrics scrape (Docker-published port, bypasses ufw INPUT) |
+| 9103 | tcp | docker* | monitoring_host (192.168.1.19) | Immich api worker metrics scrape (Docker-published port, bypasses ufw INPUT) |
+| 9104 | tcp | docker* | monitoring_host (192.168.1.19) | Immich microservices worker metrics scrape (Docker-published port, bypasses ufw INPUT) |
 | 9633 | tcp | host | monitoring_host (192.168.1.19) | SMART drive health scrape (native binary, both storage hosts) |
 
 ## Notes
