@@ -51,7 +51,12 @@ immich_backup_image_version: "v1.4.2"
 # Directory on valen holding the compose stack + .env (not the app data).
 immich_dir: /opt/immich
 
-# ---- Originals: MergerFS pool (bulk data, SnapRAID-parity-protected) -------
+# ---- Originals: MergerFS pool (bulk data) ----------------------------------
+# REDUNDANCY (as of 2026-11): valen's pool is a SINGLE HDD (disk1) with NO
+#   SnapRAID parity yet, and the local restic backup target (Garage) lives on
+#   that same disk — so a disk1 failure loses primary + local backup together.
+#   The only independent copy is the offsite mirror on beelink. Fixed when
+#   valen's planned parity drive lands (host_vars/valen/main.yml).
 # WHAT: a dedicated Immich dir directly on the pool — NOT nested under
 #   media_data_root (group_vars/media). Immich's library is unrelated to the
 #   *arr media tree; media_data_root's apps share one mount ONLY because they
@@ -60,10 +65,11 @@ immich_dir: /opt/immich
 # WHY on the pool at all: ~100GB (Alex) + ~100GB (wife) migrating in from
 #   Google Photos, ceiling ~1TB over the next few years — bulk data that
 #   belongs on the 11TB pool, not valen's NVMe (design spec "Goal").
-# CAVEAT: the pool is HDD with spin-down (group_vars/storage) — gallery/
-#   thumbnail browsing incurs occasional spin-up latency and keeps disks
-#   spun up during active use. Acceptable for household use; documented here
-#   so it is not a surprise (design spec "Storage layout").
+# Thumbnails stay on the pool too (not split onto the NVMe): qBittorrent
+#   seeding keeps the HDD spinning nearly all the time, so spin-up latency on
+#   timeline browsing is rare in practice, and NVMe space is kept for the
+#   DBs/system. Revisit (nested /data/thumbs mount + seeded .immich marker)
+#   only if seeding stops and browsing feels slow.
 immich_upload_location: "{{ mergerfs_mount_point }}/immich"
 
 # ---- Postgres: local NVMe, NEVER the pool/NFS ------------------------------
@@ -213,6 +219,16 @@ immich_config:
   ffmpeg:
     accel: qsv
     accelDecode: true
+  # Human-readable originals tree: library/<user>/2026/2026-11-15/IMG_1234.jpg
+  # instead of upload/<user-id>/ab/cd/<uuid>.jpg. The pool's photo tree is
+  # then usable WITHOUT Immich/its DB (recovery, or leaving Immich later).
+  # Enabled before first import so no migration job ever moves the library
+  # (which would also trip snapraid_sync_delete_threshold once parity exists).
+  # {% raw %} keeps Ansible from templating Immich's own {{y}} placeholders.
+  storageTemplate:
+    enabled: true
+    hashVerificationEnabled: true
+    template: "{% raw %}{{y}}/{{y}}-{{MM}}-{{dd}}/{{filename}}{% endraw %}"
   # Pinned explicitly (these equal Immich's defaults) because the db-dump
   # backup chain depends on it: immich_unpack_freshness_window_hours (26h)
   # must stay a little above this daily schedule. Change both together.

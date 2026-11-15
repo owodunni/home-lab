@@ -58,20 +58,18 @@
   # WHAT: the dedicated Immich dir on valen's MergerFS pool that UPLOAD_LOCATION
   #   points at — library/upload/profile/thumbs/encoded-video/backups are all
   #   created by Immich itself under here on first run.
-  # WHY these owner/group values: matches the pool's shared media account
-  #   (media_puid/media_pgid from group_vars/media) for consistency with the
-  #   rest of the pool (design spec "Storage layout"). NOTE: Immich's server
-  #   image runs its own process as root (no PUID/PGID env, unlike the
-  #   LinuxServer.io images Jellyfin/*arr use) — files Immich itself creates
-  #   under this dir will be root-owned regardless of this directory's
-  #   ownership. This only sets the top-level directory's ownership.
+  # WHY root:root 0750, not the pool's media account (8000): the whole pool is
+  #   NFS-exported to the LAN (group_vars/nfs_server), so a media-owned dir
+  #   would let any uid-8000 container on the fleet read the family photo
+  #   library. Immich and both restic sidecars run as root in their
+  #   containers, so nothing legitimate needs another owner; with
+  #   root_squash, NFS clients can't traverse a root-only dir.
   ansible.builtin.file:
     path: "{{ immich_upload_location }}"
     state: directory
-    owner: "{{ media_puid }}"
-    group: "{{ media_pgid }}"
+    owner: root
+    group: root
     mode: "0750"
-
 - name: Symlink the originals dir into the compose project for the backup sidecar
   # WHY: the generic restic restore handler (roles/backup_restore/tasks/restic.yml)
   # always copies a restored snapshot back to "{{ backup_compose_dir }}/{{ path }}"
