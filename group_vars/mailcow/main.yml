@@ -22,7 +22,13 @@
 # design spec) — security updates land only when this is bumped, so treat a
 # new mailcow release as an operator habit to review, not automatic.
 # Releases: https://github.com/mailcow/mailcow-dockerized/releases
-mailcow_version: "2026-07"
+mailcow_version: "2026-11"
+
+# Bumped 2026-07 -> 2026-11 before first deploy (never deployed on 2026-07).
+# Diffed upstream 2026-07..2026-11: the named volumes, `mysql`/mailcow-network
+# names and mariadb:10.11 (mailcow_mariadb_client_image) are unchanged, so the
+# override file and backup manifest still match. Only new config key:
+# NGINX_MAX_BODY_SIZE (below).
 
 # Where the role clones mailcow-dockerized and mailcow keeps ALL of its own
 # state (vmail, MariaDB, Redis, Rspamd — all in Docker named volumes on this
@@ -71,6 +77,12 @@ mailcow_http_port: 8090
 # https://docs.mailcow.email/post_installation/reverse-proxy/r_p/), so nginx
 # never has to fail open onto 0.0.0.0.
 mailcow_https_port: 8443
+
+# Max request body for SOGo/CalDAV/ActiveSync (new in mailcow 2026-11). Upstream
+# says keep it above Postfix's message size limit (100 MB default), otherwise
+# large attachments are rejected by nginx before Postfix sees them. Upstream's
+# own default, stated explicitly so a mailcow.conf diff stays readable.
+mailcow_nginx_max_body_size: "128m"
 
 # ============================================================================
 # Docker network — internal subnet

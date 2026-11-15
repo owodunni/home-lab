@@ -47,6 +47,9 @@ HTTPS_BIND=127.0.0.1
 
 HTTP_REDIRECT=y
 
+# New in 2026-11: max request size for SOGo/DAV/ActiveSync (UI/API stay 64m).
+NGINX_MAX_BODY_SIZE={{ mailcow_nginx_max_body_size }}
+
 # ------------------------------
 # Other bindings
 # ------------------------------
