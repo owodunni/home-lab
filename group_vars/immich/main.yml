@@ -173,6 +173,17 @@ immich_config:
   # verified end-to-end, then flip to false (design spec "SSO").
   passwordLogin:
     enabled: true
+  # QuickSync hardware transcoding on valen's iGPU. The compose file already
+  # passes /dev/dri + video/render GIDs to immich-server; this selects the
+  # backend (default is "disabled" = software). accelDecode adds hardware
+  # decoding too, so decode/tonemap don't fall back to the CPU.
+  # https://docs.immich.app/features/hardware-transcoding
+  # (ML acceleration needs nothing here: it is selected by the -openvino
+  # image tag + /dev/dri on immich-machine-learning, and the default ML URL
+  # http://immich-machine-learning:3003 matches that container's name.)
+  ffmpeg:
+    accel: qsv
+    accelDecode: true
   # Pinned explicitly (these equal Immich's defaults) because the db-dump
   # backup chain depends on it: immich_unpack_freshness_window_hours (26h)
   # must stay a little above this daily schedule. Change both together.
