@@ -26,16 +26,21 @@
     mode: "0750"
 
 - name: Create the Postgres data directory (local NVMe, never the pool)
-  # Empty and root-owned; Immich's postgres image (like the stock postgres
-  # image it is built from) initializes an empty root-owned data dir itself on
-  # first boot — it starts as root, runs initdb as the postgres user, and
-  # chowns/chmods 0700 as needed before dropping privileges. Never NFS/pool —
-  # see immich_db_data_location's comment in group_vars/immich/main.yml.
+  # WHAT: owned by uid/gid 999 — the `postgres` user inside Immich's postgres
+  #   image (its entrypoint chowns the data dir to 999 on first boot).
+  # WHY not root: this task re-runs on every deploy. Declaring root:root 0700
+  #   reset the dir away from 999 after initdb had chowned it, locking the
+  #   live Postgres out of its own data dir ("could not open file
+  #   global/pg_filenode.map: Permission denied") and crash-looping
+  #   immich-server. Declaring what Postgres expects makes re-runs a no-op.
+  # (On valen's host, uid 999 happens to be named smartctl-exp — irrelevant;
+  #   only the number matters across the container boundary.)
+  # Never NFS/pool — see immich_db_data_location in group_vars/immich/main.yml.
   ansible.builtin.file:
     path: "{{ immich_db_data_location }}"
     state: directory
-    owner: root
-    group: root
+    owner: "999"
+    group: "999"
     mode: "0700"
 
 - name: Create the DB-dump unpack directory
