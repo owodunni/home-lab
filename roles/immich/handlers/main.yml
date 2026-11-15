@@ -1,0 +1,10 @@
+---
+- name: Restart immich-server
+  # Immich reads IMMICH_CONFIG_FILE at startup only, and `docker compose up`
+  # doesn't recreate a container when just a bind-mounted file's content
+  # changes — so a config edit needs an explicit restart.
+  community.docker.docker_compose_v2:
+    project_src: "{{ immich_dir }}"
+    services:
+      - immich-server
+    state: restarted

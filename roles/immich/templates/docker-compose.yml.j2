@@ -19,6 +19,10 @@ services:
       # immich_upload_location in group_vars/immich/main.yml).
       - {{ immich_upload_location }}:/data
       - /etc/localtime:/etc/localtime:ro
+      # System config (OAuth + DB-dump schedule) — see immich_config in
+      # group_vars/immich/main.yml. Path inside the container is what
+      # IMMICH_CONFIG_FILE in .env points at.
+      - {{ immich_dir }}/immich-config.json:{{ immich_config_file }}:ro
     env_file:
       - .env
     ports:

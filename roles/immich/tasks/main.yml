@@ -100,6 +100,17 @@
     group: root
     mode: "0600"
 
+- name: Template Immich system config file
+  # Mode 0600: contains the OAuth client secret. Immich runs as root in the
+  # container, so root-only is readable. See immich_config in group_vars.
+  ansible.builtin.template:
+    src: immich-config.json.j2
+    dest: "{{ immich_dir }}/immich-config.json"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart immich-server
+
 - name: Start Immich stack
   community.docker.docker_compose_v2:
     project_src: "{{ immich_dir }}"

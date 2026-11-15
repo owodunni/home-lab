@@ -129,29 +129,58 @@ immich_db_database_name: immich
 # Immich ML) — accepted for household load (design spec "Placement" drawbacks).
 
 # ============================================================================
-# SSO — Authentik native OIDC (configured via Immich's Admin UI, not env vars)
+# SSO — Authentik native OIDC, via Immich's system config FILE
 # ============================================================================
-# WHAT: unlike Grafana, Immich has NO environment-variable OAuth config path —
-#   it is set via Administration -> Settings -> OAuth Authentication in the
-#   Immich web UI (see immich-sso.md at the repo root / the authentik-app
-#   skill). The vault vars below exist purely as the canonical single source
-#   of truth for the credential (so a rotation or a rebuild has one place to
-#   look) — no template in this role consumes them.
-# Vault vars required (group_vars/immich/vault.yml):
-#   vault_immich_oauth_client_id / vault_immich_oauth_client_secret — from the
-#     Authentik OAuth2/OIDC provider created per the authentik-app skill.
-#     Paste into Immich's Administration -> Settings -> OAuth Authentication:
-#       issuer_url:     https://auth.jardoole.xyz/application/o/<slug>/
-#       client_id:      vault_immich_oauth_client_id
-#       client_secret:  vault_immich_oauth_client_secret
-#     Redirect URIs on the Authentik provider (Strict / Authorization):
-#       app.immich:///oauth-callback
-#       https://immich.jardoole.xyz/auth/login
-#       https://immich.jardoole.xyz/user-settings
-#     Access restricted to an Authentik "Immich Users" group binding.
-#     Auto-register ON; keep local password login enabled until OAuth
-#     (including the mobile app) is verified working end-to-end, then disable
-#     password login (design spec "SSO").
+# WHAT: Immich has no OAuth env vars, but it accepts a JSON system-config file
+#   (IMMICH_CONFIG_FILE, https://docs.immich.app/install/config-file). roles/
+#   immich renders immich_config below to {{ immich_dir }}/immich-config.json
+#   and mounts it read-only into immich-server.
+# WHY a file instead of clicking it into Administration -> Settings: OAuth
+#   config (incl. the client secret) lives in git + vault and survives a DB
+#   rebuild/restore with no manual step.
+# CAVEAT: once IMMICH_CONFIG_FILE is set, the WHOLE settings UI is read-only
+#   and every key NOT listed here falls back to Immich's default. Change any
+#   system setting here, never in the UI.
+#
+# Authentik side (authentik-app skill): OAuth2/OIDC provider + application,
+#   slug `immich`. Redirect URIs (Strict / Authorization):
+#     app.immich:///oauth-callback
+#     https://immich.jardoole.xyz/auth/login
+#     https://immich.jardoole.xyz/user-settings
+#   Access restricted via application bindings to the existing `media-users`
+#   AND `media-admins` groups (same deny-by-default model as Jellyfin/
+#   Jellyseerr, docs/media-stack-migration.md) — media-admins is not a superset
+#   of media-users, so binding only media-users would lock the operator out.
+#   Role: media-users -> Immich "user" role. No mapping needed: Immich assigns
+#   "user" when the token carries no `immich_role` claim (oauth.roleClaim
+#   default), and no Authentik property mapping emits one. Admin stays the
+#   local account; to grant admin via SSO, add a mapping emitting
+#   immich_role: "admin" for media-admins.
+
+# Container-side path of the config file (host side: immich_dir).
+immich_config_file: /config/immich-config.json
+
+immich_config:
+  oauth:
+    enabled: true
+    # Slug-scoped discovery URL; Immich appends .well-known/openid-configuration.
+    issuerUrl: "https://auth.{{ traefik_domain }}/application/o/immich/"
+    clientId: "{{ vault_immich_oauth_client_id }}"
+    clientSecret: "{{ vault_immich_oauth_client_secret }}"
+    buttonText: "Sign in with Authentik"
+    autoRegister: true
+  # Local password login stays ON until OAuth (incl. the mobile app) is
+  # verified end-to-end, then flip to false (design spec "SSO").
+  passwordLogin:
+    enabled: true
+  # Pinned explicitly (these equal Immich's defaults) because the db-dump
+  # backup chain depends on it: immich_unpack_freshness_window_hours (26h)
+  # must stay a little above this daily schedule. Change both together.
+  backup:
+    database:
+      enabled: true
+      cronExpression: "0 02 * * *"
+      keepLastAmount: 14
 
 # ============================================================================
 # Backups
