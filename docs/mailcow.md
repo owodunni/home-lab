@@ -152,22 +152,18 @@ could break parsing.
 
 Three things need a human before/around the first run:
 
-1. **DNS** (Cloudflare, `jardoole.xyz`, all mail records DNS-only/grey-cloud —
-   Cloudflare cannot proxy SMTP):
-
-   | Record | Value |
-   |---|---|
-   | A `mail.jardoole.xyz` | home public IP (DDNS-maintained) |
-   | MX `jardoole.xyz` | `mail.jardoole.xyz` |
-   | TXT SPF | `v=spf1 mx include:spf.smtp2go.com -all` |
-   | TXT DKIM | SMTP2GO's (from their sender-domain verification) **and** mailcow's own key (Configuration -> ARC/DKIM keys, once mailcow is up) |
-   | TXT DMARC | `v=DMARC1; p=quarantine; rua=mailto:alex.o.poole@gmail.com` (start at `quarantine`, move to `reject` once mail flow is proven) |
-   | CNAME `autoconfig` / `autodiscover` | `mail.jardoole.xyz` |
+1. **DNS** — automated. `make app service=mailcow` publishes the public mail
+   records on Cloudflare (DNS-only) from `mailcow_dns_records` in
+   `group_vars/mailcow/main.yml`: `mail` CNAME and MX both -> the apex (the
+   UniFi DDNS-maintained A record), SPF, DMARC, and `autoconfig`/`autodiscover`
+   CNAMEs. mailcow's DKIM TXT is read from the mailcow API, so it only appears
+   after the domain exists — add `jardoole.xyz` in the UI, then re-run the
+   deploy. SMTP2GO's DKIM (Stage 2) is still added by hand.
 
 2. **UniFi**:
    - Port-forward `25/tcp` -> valen's LAN IP (public inbound MX).
-   - Confirm DDNS keeps the public `mail.jardoole.xyz` A record current
-     *before* inbound go-live.
+   - Confirm DDNS keeps the apex `jardoole.xyz` A record current (MX and
+     `mail` follow it).
 
    (No split-horizon step here: LAN/VPN clients resolve `mail.jardoole.xyz` —
    and `autoconfig`/`autodiscover` — to valen via the AdGuard rewrites in

@@ -74,6 +74,39 @@ mailcow_autoconfig_hostnames:
   - "autoconfig.{{ traefik_domain }}"
   - "autodiscover.{{ traefik_domain }}"
 
+# ============================================================================
+# Public mail DNS (Cloudflare) — applied by playbooks/mailcow.yml
+# ============================================================================
+# What: The public records inbound mail + client autoconfig need, published via
+#   the Cloudflare API with the same token Traefik uses for DNS-01
+#   (cloudflare_api_token, group_vars/ingress — valen is in [ingress]).
+#   mailcow's DKIM TXT is not listed here: the playbook reads it from the
+#   mailcow API, since mailcow generates the key when the domain is added.
+# Why: These were hand-copied operator steps (docs/mailcow.md "First deploy");
+#   codifying them makes the zone reproducible and drift-correcting.
+# Resolves: Missing/hand-typed MX, SPF, DMARC, DKIM records.
+#
+# MX and `mail` both point at the APEX, not at a fixed IP: the apex A record is
+#   the DDNS name UniFi keeps on the home public IP (same name the WireGuard
+#   endpoint uses), so mail follows IP changes with no extra updater. `mail` is
+#   a CNAME (fine for clients); the MX targets the apex A directly because an
+#   MX target must not be a CNAME (RFC 2181 §10.3).
+# All records are DNS-only — Cloudflare cannot proxy SMTP/IMAP.
+# `solo: true` replaces any other record of that type+name. The apex SPF TXT is
+#   solo too: the zone carried a legacy null SPF ("v=spf1 -all", the old
+#   "this domain sends no mail" record) and two SPF records are a permerror
+#   that fails SPF outright (RFC 7208 §4.5). Consequence: the apex TXT set is
+#   owned here — any other apex TXT (e.g. a site verification) must be added to
+#   this list, or the next mailcow deploy deletes it.
+mailcow_dns_records:
+  - { type: CNAME, record: mail, value: "{{ traefik_domain }}", solo: true }
+  - { type: MX, record: "@", value: "{{ traefik_domain }}", priority: 10, solo: true }
+  - { type: TXT, record: "@", value: "v=spf1 mx include:spf.smtp2go.com -all", solo: true }
+  # Start at quarantine; move to reject once mail flow is proven.
+  - { type: TXT, record: _dmarc, value: "v=DMARC1; p=quarantine; rua=mailto:alex.o.poole@gmail.com", solo: true }
+  - { type: CNAME, record: autoconfig, value: "{{ mailcow_hostname }}", solo: true }
+  - { type: CNAME, record: autodiscover, value: "{{ mailcow_hostname }}", solo: true }
+
 # Loopback HTTP port for nginx-mailcow. Traefik (co-located on valen) proxies
 # mail.jardoole.xyz -> 127.0.0.1:{{ mailcow_http_port }}, same "loopback
 # convention" as every other valen-co-located service (jellyfin 8096,

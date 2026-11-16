@@ -19,7 +19,9 @@
 #     [mailcow] host is in [ingress], so Traefik is co-located here.
 #   - Garage up on [garage] (service-infra layer) — the first play needs the
 #     `garage` CLI to provision the backup buckets/keys.
-#   - DNS + UniFi port-forward + Authentik OIDC provider are OPERATOR steps,
+#   - Public mail DNS is published on Cloudflare by this playbook
+#     (mailcow_dns_records + the DKIM key read from the mailcow API).
+#   - UniFi port-forward + Authentik OIDC provider are OPERATOR steps,
 #     not automated here — see docs/mailcow.md "First deploy".
 #
 # Vault vars required in group_vars/mailcow/vault.yml: 12 vault_mailcow_* vars
@@ -124,3 +126,50 @@
         owner: traefik
         group: traefik
         mode: "0640"
+
+    # Public mail DNS — records + rationale in group_vars/mailcow/main.yml
+    # (mailcow_dns_records).
+    - name: Publish mail DNS records on Cloudflare
+      community.general.cloudflare_dns:
+        api_token: "{{ cloudflare_api_token }}"
+        zone: "{{ traefik_domain }}"
+        type: "{{ item.type }}"
+        record: "{{ item.record }}"
+        value: "{{ item.value }}"
+        priority: "{{ item.priority | default(omit) }}"
+        proxied: false
+        solo: "{{ item.solo }}"
+      loop: "{{ mailcow_dns_records }}"
+      loop_control:
+        label: "{{ item.type }} {{ item.record }}"
+
+    # mailcow generates the DKIM key when the domain is added (UI or API), so
+    # read it back via the admin API rather than hand-copying it. Goes through
+    # Traefik so the source is valen's LAN IP, which mailcow_api_allow_from
+    # admits. An empty result means the domain/key doesn't exist yet.
+    - name: Read mailcow's DKIM record
+      ansible.builtin.uri:
+        url: "https://{{ mailcow_hostname }}/api/v1/get/dkim/{{ traefik_domain }}"
+        headers:
+          X-API-Key: "{{ vault_mailcow_api_key }}"
+      register: mailcow_dkim
+      no_log: true # request carries the API key
+
+    - name: Publish mailcow's DKIM record on Cloudflare
+      when: mailcow_dkim.json.dkim_txt is defined
+      community.general.cloudflare_dns:
+        api_token: "{{ cloudflare_api_token }}"
+        zone: "{{ traefik_domain }}"
+        type: TXT
+        record: "{{ mailcow_dkim.json.dkim_selector }}._domainkey"
+        value: "{{ mailcow_dkim.json.dkim_txt }}"
+        proxied: false
+        solo: true
+
+    - name: Warn that DKIM was skipped
+      when: mailcow_dkim.json.dkim_txt is not defined
+      ansible.builtin.debug:
+        msg: >-
+          No DKIM key for {{ traefik_domain }} yet — add the domain in the
+          mailcow UI (E-Mail -> Configuration -> Domains), then re-run
+          `make app service=mailcow` to publish it.
