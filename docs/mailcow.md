@@ -8,8 +8,7 @@ Traefik, with **Authentik SSO**, vault-encrypted secrets, and the standard
 else is LAN/WireGuard only.
 
 Full design rationale: `docs/superpowers/specs/2026-07-25-mailcow-email-design.md`.
-Vendor reference guides used while building this: `install-mailcow.md`,
-`mailcow-sso.md` (repo root).
+Upstream docs: https://docs.mailcow.email/.
 
 - Playbook: `playbooks/mailcow.yml` (imported by the `applications` layer)
 - Role: `roles/mailcow/`
@@ -161,7 +160,10 @@ Three things need a human before/around the first run:
    deploy. SMTP2GO's DKIM (Stage 2) is still added by hand.
 
 2. **UniFi**:
-   - Port-forward `25/tcp` -> valen's LAN IP (public inbound MX).
+   - Port-forward `25/tcp` -> valen's LAN IP (public inbound MX). Source must
+     be **Any** — do not restrict it to SMTP2GO's ranges: SMTP2GO is the
+     *outbound* relay only; inbound mail arrives directly from every sending
+     server on the internet (Gmail, Outlook, ...).
    - Confirm DDNS keeps the apex `jardoole.xyz` A record current (MX and
      `mail` follow it).
 
@@ -185,10 +187,13 @@ make app service=mailcow      # runs playbooks/mailcow.yml
 1. Visit `https://mail.jardoole.xyz/admin`, log in with `admin` / `moohoo`.
 2. **Change the admin password immediately** and record it in your password
    manager — it lives only in mailcow's own DB (not `mailcow.conf`), so
-   nothing in Ansible or the vault manages it.
-3. Confirm **System -> Configuration -> Access -> API** shows the key matching
-   `vault_mailcow_api_key` (pre-seeded via `mailcow.conf`'s `API_KEY`) — rotate
-   it here if you ever need to.
+   nothing in Ansible or the vault manages it. Locked out? On valen:
+   `cd /opt/mailcow-dockerized && sudo ./helper-scripts/mailcow-reset-admin.sh`
+   (resets user `admin` to a random password and clears its 2FA).
+3. Confirm **System -> Configuration -> Access -> API** shows a read-write
+   key. It is pre-seeded from `vault_mailcow_api_key` (`API_KEY` in
+   `mailcow.conf`) and used by the playbook to read the DKIM key; it only
+   answers from localhost/LAN/VPN (`mailcow_api_allow_from`).
 
 ## Two-stage rollout: receive first, then send
 
@@ -197,31 +202,51 @@ this is a deliberate two-stage rollout, not a single deploy:
 
 **Stage 1 — inbound only.** After first deploy, MX + port 25 are live but
 outbound to external domains is NOT yet relayed anywhere (no relayhost is
-configured). Create a mailbox (Mail Setup -> Mailboxes -> Add mailbox) and
-confirm you can receive mail sent to `you@jardoole.xyz` from an external
-account.
+configured).
+
+1. **E-Mail -> Configuration -> Domains -> Add domain**: `jardoole.xyz`,
+   DKIM selector `dkim`, key length 2048. Nothing works without the domain —
+   the role creates no domains or mailboxes.
+2. Re-run `make app service=mailcow` so the DKIM TXT gets published (see
+   "First deploy" step 1).
+3. **E-Mail -> Configuration -> Mailboxes -> Add mailbox**.
+4. Send a message from an external account (e.g. Gmail) to the new address.
+   Confirm with `docker compose logs postfix-mailcow | grep status=` on valen:
+   `status=sent (... Saved)` means delivered. [MXToolbox's SMTP
+   test](https://mxtoolbox.com/diagnostic.aspx) on `jardoole.xyz` checks
+   reachability from outside (its "Relay access denied" and reverse-DNS
+   warnings are expected).
 
 **Stage 2 — configure the SMTP2GO relay** (manual, UI — not automated):
 
-1. Sign up for SMTP2GO **using the new `@jardoole.xyz` mailbox** you just
-   proved works.
-2. Add `jardoole.xyz` as a verified sender domain in SMTP2GO; add their SPF
-   include and DKIM CNAME records to Cloudflare (see the DNS table above).
-3. Create an SMTP user for mailcow in SMTP2GO.
-4. In mailcow: **Admin -> Configuration -> Routing -> Relayhost**, add
-   SMTP2GO's host/port and the SMTP user's credentials, then assign it to
-   `jardoole.xyz` under the domain's relay settings.
-5. Send a test message to an external address (e.g. Gmail) and confirm it
-   arrives without landing in spam.
+1. Sign up for SMTP2GO. Any login email works (the `@jardoole.xyz` mailbox
+   or Gmail) — the account address is unrelated to the sender domain.
+2. **Sending -> Verified Senders -> Sender Domains -> Add** `jardoole.xyz`.
+   SMTP2GO shows three CNAMEs (`em<id>` return-path, `s<id>._domainkey`
+   DKIM, `link` tracking — the last is optional). Add them to
+   `mailcow_dns_records` in `group_vars/mailcow/main.yml`, re-run the
+   deploy, then click **Verify** in SMTP2GO. The SPF `include:spf.smtp2go.com`
+   is already published.
+3. **Sending -> SMTP Users -> Add SMTP User** (e.g. `mailcow-valen`); store
+   the password in Vaultwarden.
+4. In mailcow: **System -> Configuration -> Routing -> Sender-dependent
+   transports**, add host `mail.smtp2go.com:587` with the SMTP user's
+   credentials. Then **E-Mail -> Configuration -> Domains**, edit
+   `jardoole.xyz`, and set **Relayhost** to that transport.
+5. Send a test message to Gmail; in Gmail's **Show original**, confirm SPF,
+   DKIM and DMARC all **PASS** and it did not land in spam.
 
 Direct outbound send was rejected in the design (dynamic IP, no PTR possible,
-IP block on Spamhaus PBL — see the design spec's "Rejected alternatives").
-SMTP2GO's free tier is 1,000 emails/month; the endpoint/credentials are plain
-vault vars, so switching providers later is a config change, not a redesign.
+IP block on Spamhaus PBL — see the design spec's "Rejected alternatives"), and
+the ISP (Telia) also appears to block outbound `25/tcp` from the home line —
+Rspamd's MX checks to Google time out. SMTP2GO's free tier is 1,000
+emails/month. The relay credentials live only in mailcow's DB (covered by the
+`mariadb` backup), not in the vault, so switching providers later is a UI
+change, not a redesign.
 
 ## SSO — Authentik Generic-OIDC setup (manual, UI)
 
-Condensed from `mailcow-sso.md` (vendor guide) + the repo's `authentik-app`
+Condensed from mailcow's Generic-OIDC docs + the repo's `authentik-app`
 skill. `vault_mailcow_oidc_client_id` / `vault_mailcow_oidc_client_secret` are
 pre-generated in the vault specifically so you can **set** them on both sides
 below instead of copy-pasting an Authentik-generated value back into vault.
@@ -249,6 +274,8 @@ below instead of copy-pasting an Authentik-generated value back into vault.
    already exist in mailcow.)
 3. **Applications -> New Application**:
    - Provider type: OAuth2/OpenID Connect.
+   - Authorization flow: `default-provider-authorization-implicit-consent`.
+   - **Client type: Confidential**.
    - **Client ID**: set to `vault_mailcow_oidc_client_id`.
    - **Client Secret**: set to `vault_mailcow_oidc_client_secret`.
    - Redirect URI: `https://mail.jardoole.xyz` (type `Strict`, `Authorization`).
@@ -274,7 +301,11 @@ below instead of copy-pasting an Authentik-generated value back into vault.
 - Enable **Auto-create users on login** so family members onboard by simply
   signing in (mailbox created from the default template on first SSO login).
 
-For any mailbox that already exists, edit it under **Mail Setup -> Mailboxes**
+The endpoints carry **no** application slug (Authentik's OIDC endpoints are
+global); only discovery is per-app:
+`https://auth.jardoole.xyz/application/o/mailcow/.well-known/openid-configuration`.
+
+For any mailbox that already exists, edit it under **E-Mail -> Configuration -> Mailboxes**
 and set **Identity Provider** to `Generic-OIDC` so it can also log in via SSO.
 
 > **Native mail clients (phones, desktop MUAs) cannot use OIDC** — IMAP/SMTP
@@ -286,8 +317,8 @@ and set **Identity Provider** to `Generic-OIDC` so it can also log in via SSO.
 ## Gmail migration
 
 Mailcow's built-in **Sync Jobs** (imapsync) pull each mailbox from Gmail over
-IMAP using a Google app password. Per mailbox: **Mail Setup -> Mailboxes ->
-(mailbox) -> Sync Jobs -> Add sync job**, host `imap.gmail.com`, port 993,
+IMAP using a Google app password. Per mailbox: **E-Mail -> Configuration ->
+Sync Jobs -> Add sync job**, host `imap.gmail.com`, port 993,
 your Gmail address + app password. Not automated — run from the UI after
 go-live. Suggested cut-over order:
 
