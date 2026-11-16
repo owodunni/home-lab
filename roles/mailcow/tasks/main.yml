@@ -77,6 +77,26 @@
     group: root
     mode: "0750"
 
+- name: Install upstream's DH parameters
+  # What: copy the dhparams.pem upstream ships in data/assets/ssl-example into
+  #   data/assets/ssl (public, well-known DH group — not a secret).
+  # Why: generate_config.sh normally does this (`cp -n ssl-example/*.pem ssl/`),
+  #   but we template mailcow.conf instead of running it, and the cert export
+  #   only writes cert.pem/key.pem. Dovecot's config hard-requires
+  #   ssl_dh = </etc/ssl/mail/dhparams.pem.
+  # Resolves: dovecot crash-looping on "ssl_dh: Can't open file
+  #   /etc/ssl/mail/dhparams.pem" — no LMTP delivery (Postfix defers every
+  #   inbound message), no IMAP, no SOGo login.
+  # force: false = only seed when absent, never clobber.
+  ansible.builtin.copy:
+    src: "{{ mailcow_dir }}/data/assets/ssl-example/dhparams.pem"
+    dest: "{{ mailcow_dir }}/data/assets/ssl/dhparams.pem"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Create the web UI include directory
   # data/web/inc/ is also gitignored upstream — needed for app_info.inc.php
   # below (normally written by generate_config.sh, which we do not run).
