@@ -1,0 +1,16 @@
+---
+# Kiwi — visual search engine (crawler + indexer + web), see ~/Prog/kiwi.
+# Only the S3 storage exists so far; the app deploy comes later.
+#
+# Buckets mirror the two hand-offs in kiwi's ARCHITECTURE.md:
+#   kiwi-inbox  — crawler writes drops, indexer reads + deletes them
+#   kiwi-thumbs — indexer writes thumbnails, web reads them
+# One key per bucket (key name = bucket name), provisioned by playbooks/kiwi.yml.
+#
+# NOT backed up and NOT in backup_mirror_buckets: inbox is a transient queue and
+# thumbs are regenerable from the indexer, so an offsite copy buys nothing.
+kiwi_s3_endpoint: "https://s3.jardoole.xyz"
+# Must match garage_s3_region in group_vars/ingress/main.yml.
+kiwi_s3_region: "garage"
+kiwi_inbox_s3_bucket: "kiwi-inbox"
+kiwi_thumbs_s3_bucket: "kiwi-thumbs"

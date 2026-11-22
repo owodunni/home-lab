@@ -1,0 +1,83 @@
+---
+# Kiwi visual search engine. For now only provisions its Garage S3 buckets and
+# keys on valen; the crawler/indexer/web deploy play will be added here later.
+#
+# Vault vars required in group_vars/kiwi/vault.yml — generate + encrypt with:
+#   scripts/kiwi-vault-gen.sh | uv run ansible-vault encrypt --output group_vars/kiwi/vault.yml
+# which yields the pairs from:
+#   scripts/garage-keygen.sh vault_kiwi_inbox_s3
+#   scripts/garage-keygen.sh vault_kiwi_thumbs_s3
+
+- name: Provision Kiwi buckets and keys on Garage
+  # Runs on the Garage host because the `garage` CLI lives there. Vars come from
+  # group_vars/kiwi via the [kiwi] group, so this needs no edit if Kiwi moves.
+  hosts: garage
+  become: true
+  vars:
+    _kiwi_host: "{{ groups['kiwi'][0] }}"
+    _garage_resources:
+      - bucket: "{{ hostvars[_kiwi_host]['kiwi_inbox_s3_bucket'] }}"
+        access_key: "{{ hostvars[_kiwi_host]['vault_kiwi_inbox_s3_access_key'] }}"
+        secret_key: "{{ hostvars[_kiwi_host]['vault_kiwi_inbox_s3_secret_key'] }}"
+      - bucket: "{{ hostvars[_kiwi_host]['kiwi_thumbs_s3_bucket'] }}"
+        access_key: "{{ hostvars[_kiwi_host]['vault_kiwi_thumbs_s3_access_key'] }}"
+        secret_key: "{{ hostvars[_kiwi_host]['vault_kiwi_thumbs_s3_secret_key'] }}"
+  tasks:
+    - name: List existing Garage buckets
+      ansible.builtin.command:
+        cmd: garage bucket list
+      register: garage_bucket_list
+      changed_when: false
+
+    - name: Create Kiwi buckets
+      when: item.bucket not in garage_bucket_list.stdout
+      ansible.builtin.command:
+        cmd: garage bucket create {{ item.bucket }}
+      loop: "{{ _garage_resources }}"
+      loop_control:
+        label: "{{ item.bucket }}"
+      changed_when: true
+
+    - name: List existing Garage API keys
+      ansible.builtin.command:
+        cmd: garage key list
+      register: garage_key_list
+      changed_when: false
+
+    - name: Import the vaulted Kiwi API keys
+      when: item.bucket not in garage_key_list.stdout
+      ansible.builtin.command:
+        cmd: >
+          garage key import --yes
+          -n {{ item.bucket }}
+          {{ item.access_key }}
+          {{ item.secret_key }}
+      loop: "{{ _garage_resources }}"
+      loop_control:
+        label: "{{ item.bucket }}"
+      no_log: true  # secret key is on the command line
+      changed_when: true
+
+    - name: Read current grants on each Kiwi bucket
+      ansible.builtin.command:
+        cmd: garage bucket info {{ item.bucket }}
+      loop: "{{ _garage_resources }}"
+      loop_control:
+        label: "{{ item.bucket }}"
+      register: garage_bucket_info
+      changed_when: false
+
+    - name: Grant each key read/write on its bucket
+      # Keyed off actual grant state, not key existence, so an interrupted run
+      # self-heals (see the same task in authentik.yml for the incident).
+      when: item.item.access_key not in item.stdout
+      ansible.builtin.command:
+        cmd: >
+          garage bucket allow
+          {{ item.item.bucket }}
+          --read --write
+          --key {{ item.item.access_key }}
+      loop: "{{ garage_bucket_info.results }}"
+      loop_control:
+        label: "{{ item.item.bucket }}"
+      changed_when: true

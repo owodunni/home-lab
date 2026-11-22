@@ -76,3 +76,8 @@
 # docs/superpowers/specs/2026-07-25-immich-deployment-design.md.
 - name: Deploy Immich photo/video management
   ansible.builtin.import_playbook: immich.yml
+
+# Kiwi visual search engine — only its Garage buckets/keys so far (app deploy
+# comes later). Needs Garage up (service-infra layer, already satisfied).
+- name: Deploy Kiwi (Garage buckets)
+  ansible.builtin.import_playbook: kiwi.yml
