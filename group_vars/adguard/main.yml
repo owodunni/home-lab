@@ -250,6 +250,16 @@ adguard_allowlist:
   #   (*.ts.net) are not on the list and need no entry.
   # RESOLVES: `dig login.tailscale.com` returning NXDOMAIN from the LAN resolver.
   - tailscale.com
+  # Proton VPN. WHAT: unblock the protonvpn.com zone.
+  # WHY: HaGeZi's anti-DoH/VPN list (filter 52) carries a zone-wide
+  #   `||protonvpn.com^` rule, so the site (vpn-deals, signup) and the app's API
+  #   endpoints all NXDOMAIN. The household owner deliberately uses Proton VPN;
+  #   whole zone (not just www) because the app bootstraps via other hosts.
+  # ACCEPTED RISK: a VPN on the LAN lets a client bypass AdGuard filtering. Nobody
+  #   else here is savvy enough to use one yet — REVISIT when the kids are older
+  #   (re-block by removing this entry and redeploying AdGuard).
+  # RESOLVES: `dig protonvpn.com` returning NXDOMAIN from the LAN resolver.
+  - protonvpn.com
 
 # === Logging ===============================================================
 adguard_log_max_size: "20m"
