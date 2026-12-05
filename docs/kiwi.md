@@ -110,10 +110,43 @@ Not in the inventory. Follow kiwi `docs/v2/deploy.md` §6.4. Values for
 | `KIWI_DATABASE_URL` | `postgresql://indexer_gpu:<vault_kiwi_indexer_gpu_db_password>@192.168.1.197:5432/indexer` |
 | `KIWI_S3_ENDPOINT`, `KIWI_S3_REGION` | `https://s3.jardoole.xyz`, `garage` |
 | `KIWI_RAW_S3_*`, `KIWI_MEDIA_S3_*`, `KIWI_MODELS_S3_*` | the same pair for all three: `vault_kiwi_gpu_s3_access_key` / `_secret_key`. The vault has one key per client, not per bucket; `kiwi_garage_grants` gives it read on raw and media, read and write on models. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://tempo.jardoole.xyz` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `Authorization=Basic%20<base64 of otlp:<vault_tempo_push_password>>` (the space must be `%20`). Print it: `printf 'otlp:%s' '<password>' \| base64` |
 
 Postgres accepts `indexer_gpu` only from `kiwi_gpu_db_cidrs`
 (`group_vars/kiwi_indexer/main.yml`), today the personal VLAN
 `192.168.10.0/24`. Give the PC a DHCP reservation and narrow it.
+
+## Tracing
+
+Every Kiwi process sends OpenTelemetry traces (OTLP/HTTP) to Tempo on
+pi-cm5-1 through `https://tempo.jardoole.xyz` (Traefik basic-auth). View them
+in Grafana: Explore -> Tempo (search by `service.name`, e.g. `indexer-api`).
+"Logs for this span" opens the container's Loki logs around the span.
+
+- Config: `kiwi_tracing_enabled`, `kiwi_otlp_*` in `group_vars/kiwi/main.yml`.
+  `roles/kiwi` writes `OTEL_EXPORTER_OTLP_ENDPOINT` and
+  `OTEL_EXPORTER_OTLP_HEADERS` into the indexer, crawler and web `.env`.
+- The `crawl` container is behind the VPN: `kiwi_crawl_lan_hosts`
+  (`group_vars/kiwi_crawler`) pins `tempo.jardoole.xyz` to pi-cm5-1 and opens
+  it in gluetun's firewall.
+- Tempo itself: `playbooks/tempo.yml` (monitoring layer), Tempo section in
+  `group_vars/monitoring/main.yml`. Traces are kept 14 days, not backed up.
+- Turn it off: `kiwi_tracing_enabled: false`, then `make app service=kiwi`.
+
+**First setup (once).** Secrets:
+
+```bash
+# 1. Push password + its Traefik hash (same password in both)
+pw=$(openssl rand -hex 32)
+openssl passwd -apr1 "$pw"   # -> vault_tempo_push_htpasswd (group_vars/monitoring/vault.yml)
+echo "$pw"                   # -> vault_tempo_push_password (group_vars/all/vault.yml)
+# 2. Garage key pair for the tempo bucket -> group_vars/monitoring/vault.yml
+scripts/garage-keygen.sh vault_tempo_s3
+```
+
+Then `make app service=adguard` (the `tempo` rewrite), `make monitoring`
+(Tempo + the Grafana data source), `make app service=kiwi`.
 
 ## No MVP data
 
