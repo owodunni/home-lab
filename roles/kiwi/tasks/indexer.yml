@@ -32,7 +32,7 @@
     group: "999"
     mode: "0700"
 
-- name: Copy kiwi's indexer compose file from the controller checkout
+- name: Copy kiwi's indexer compose file from the controller's clone
   ansible.builtin.copy:
     src: "{{ kiwi_src_dir }}/indexer/docker-compose.yml"
     dest: "{{ kiwi_dir }}/indexer/docker-compose.yml"

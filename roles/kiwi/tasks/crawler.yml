@@ -14,7 +14,7 @@
     group: root
     mode: "0750"
 
-- name: Copy kiwi's crawler compose file from the controller checkout
+- name: Copy kiwi's crawler compose file from the controller's clone
   ansible.builtin.copy:
     src: "{{ kiwi_src_dir }}/crawler/docker-compose.yml"
     dest: "{{ kiwi_dir }}/crawler/docker-compose.yml"

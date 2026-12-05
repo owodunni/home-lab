@@ -5,8 +5,9 @@
 #
 # What: Runs kiwi's OWN compose files (indexer/, crawler/, web/) with a
 #       templated docker-compose.override.yml, like mailcow. The images are
-#       built on the controller from a local kiwi checkout (kiwi_src_dir) and
-#       loaded onto each host: no registry, no repo credentials on the hosts.
+#       built on the controller from its own clone of kiwi_version (a tag,
+#       branch or commit) and loaded onto each host: no registry, no repo
+#       credentials on the hosts, no hand-kept checkout.
 # Why:  Kiwi V2 is deployable (kiwi docs/v2/deploy.md); this puts it on the
 #       lab's conventions: loopback + Traefik + forward-auth, restic backups,
 #       firewall, AdGuard, blackbox. See
@@ -15,9 +16,9 @@
 #       Postgres backups.
 #
 # Prerequisites:
-#   - A clean kiwi checkout on the controller at kiwi_src_dir (default
-#     ~/Prog/kiwi, or KIWI_SRC=...) and Docker with buildx there. The commit
-#     checked out is the commit deployed.
+#   - On the controller: git access to the private kiwi repo (kiwi_repo) and
+#     Docker with buildx. Deploy a ref with KIWI_VERSION=<ref> make app
+#     service=kiwi (default: kiwi_version in group_vars/kiwi).
 #   - Docker (service-infra) and Traefik (ingress) on every Kiwi host — the
 #     Kiwi hosts are in [services] and [ingress].
 #   - Garage on [garage] (service-infra).

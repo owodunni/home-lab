@@ -26,20 +26,23 @@ Like mailcow, we run kiwi's own compose files plus a templated
 `docker-compose.override.yml` (`/opt/kiwi/<project>/`). Unlike mailcow, the
 hosts do not clone the repo:
 
-1. The controller reads the commit of its kiwi checkout (`kiwi_src_dir`,
-   default `~/Prog/kiwi`; override with `KIWI_SRC=`). A dirty checkout fails.
+1. The controller clones the kiwi repo (`kiwi_repo`) into `~/.cache/kiwi/src`
+   (once) and checks out `kiwi_version`: a tag, branch or commit. The image
+   tag is the commit it resolves to.
 2. For each host that does not have the tag yet, the controller runs
    `docker buildx build --platform <host arch>` and copies the image tarball
    to the host, which `docker load`s it.
-3. The compose file is copied from the checkout; `.env` and the override are
+3. The compose file is copied from the clone; `.env` and the override are
    templated; `docker compose up`. Each `migrate` one-shot runs first.
 
-To deploy a release: `git -C ~/Prog/kiwi checkout <commit>`, then
-`make app service=kiwi`. To roll back: check out the old commit and run it
-again (the old image is still on the hosts until the prune timer removes it).
+To deploy a release: set `kiwi_version` in `group_vars/kiwi/main.yml` (tag
+or commit; default `main`), then `make app service=kiwi`. For one run without
+an edit: `KIWI_VERSION=<tag|branch|commit> make app service=kiwi`. To roll
+back: deploy the old ref again (the old image is still on the hosts until the prune timer removes it).
 Schema changes are expand/contract (kiwi rule), so one step back is safe.
 
-The controller needs Docker with buildx. valen is amd64, the Pi arm64: on an
+The controller needs git access to the private kiwi repo (`kiwi_repo`, SSH by
+default) and Docker with buildx. valen is amd64, the Pi arm64: on an
 Apple Silicon Mac, Docker Desktop emulates amd64 for the indexer build.
 
 ## First deploy

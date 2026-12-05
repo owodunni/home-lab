@@ -17,7 +17,7 @@
   register: kiwi_image_present
 
 - name: "Build, copy and load the image {{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
-  when: kiwi_image_present.images | length == 0 or kiwi_image_tag is search('-dirty$')
+  when: kiwi_image_present.images | length == 0
   vars:
     kiwi_image_platform: "linux/{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
     kiwi_image_file: "{{ kiwi_image_name }}-{{ kiwi_image_tag }}-{{ kiwi_image_platform | replace('/', '-') }}.tar"
@@ -74,3 +74,12 @@
       ansible.builtin.file:
         path: "{{ kiwi_dir }}/images/{{ kiwi_image_file }}"
         state: absent
+
+    - name: Remove the image tarball from the controller
+      # Rebuilding it is a buildx cache hit, so keeping it buys nothing and
+      # would fill ~/.cache with one tarball per commit.
+      ansible.builtin.file:
+        path: "{{ kiwi_image_cache_dir }}/{{ kiwi_image_file }}"
+        state: absent
+      delegate_to: localhost
+      become: false
