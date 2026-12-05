@@ -94,9 +94,9 @@ out to Cloudflare. See `docs/superpowers/specs/2026-07-24-force-dns-through-adgu
   `docs/media-stack-migration.md`.
 - **Kiwi** — visual search engine (code in the private `kiwi` repo). Like
   mailcow, it runs kiwi's own compose files plus a templated override, but the
-  hosts never clone the repo: the **controller builds the images** from a local
-  kiwi checkout (`kiwi_src_dir`, default `~/Prog/kiwi`) and loads them onto
-  each host. The checked-out commit is the deployed version. Indexer +
+  hosts never clone the repo: the **controller clones `kiwi_version`** (tag,
+  branch or commit; `KIWI_VERSION=<ref> make app service=kiwi`) into a cache
+  dir, builds the images and loads them onto each host. Indexer +
   Postgres (pgvector) on valen, crawler (behind gluetun) + web on pi-cm5-4;
   the GPU worker is a manual systemd unit on the developer PC. Backups:
   `SERVICE=kiwi_indexer`. See `docs/kiwi.md`.

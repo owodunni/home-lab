@@ -79,6 +79,6 @@
 
 # Kiwi visual search engine: Garage buckets/keys, indexer + Postgres on valen,
 # crawler + web on pi-cm5-4. Needs Garage, Docker and Traefik (layers below).
-# Builds its images on the controller from a local kiwi checkout (docs/kiwi.md).
+# Clones kiwi_version and builds its images on the controller (docs/kiwi.md).
 - name: Deploy Kiwi
   ansible.builtin.import_playbook: kiwi.yml

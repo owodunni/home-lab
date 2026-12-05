@@ -16,8 +16,8 @@ inventory).
 Kiwi ships its own compose files (`indexer/`, `crawler/`, `web/`), like mailcow.
 So, as for mailcow, we do **not** write compose files here. The role:
 
-1. Builds the images on the controller from its local kiwi checkout (tag =
-   commit), copies them to each host and `docker load`s them, and copies the
+1. Clones `kiwi_version` (tag, branch or commit) on the controller, builds the
+   images there (tag = commit), copies them to each host and `docker load`s them, and copies the
    compose files. No clone on the hosts (decision on issue 4).
 2. Templates one `.env` for each project folder it runs on that host (mode 0600).
 3. Templates a `docker-compose.override.yml` for each project folder: prod-only

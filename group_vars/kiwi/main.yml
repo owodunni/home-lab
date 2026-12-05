@@ -13,30 +13,33 @@
 # ============================================================================
 # WHAT: like mailcow, we run kiwi's OWN compose files (indexer/, crawler/, web/)
 #   plus a templated docker-compose.override.yml. UNLIKE mailcow, the hosts do
-#   not clone the repo: the controller (the machine that runs Ansible) builds
-#   the images from its local kiwi checkout, copies them to the hosts with
-#   `docker save`/`docker load`, and copies only the compose files.
-# WHY: the kiwi repo is private (a clone needs a deploy key on every host),
-#   and a Node build on the Pi is slow and wears its eMMC. No registry is
+#   not clone the repo: the controller (the machine that runs Ansible) clones
+#   kiwi_version into a cache dir, builds the images there, copies them to the
+#   hosts with `docker save`/`docker load`, and copies only the compose files.
+# WHY: the kiwi repo is private (a clone on the hosts needs a deploy key on
+#   each), and a Node build on the Pi is slow and wears its eMMC. No registry is
 #   needed until Forgejo exists (docs/superpowers/specs/2026-11-20-forgejo-design.md).
-# RESOLVES: a deploy that needs no repo credentials on the hosts and no build
-#   toolchain on the Pi.
+# RESOLVES: a deploy that needs no repo credentials on the hosts, no build
+#   toolchain on the Pi, and no kiwi checkout kept by hand on the controller.
 #
-# The image tag is the checkout's commit (git rev-parse --short=12 HEAD). The
-# role refuses a dirty checkout, so a tag always names real code. To deploy a
-# release: check it out in kiwi_src_dir, then `make app service=kiwi`.
-#
-# Path to the kiwi checkout ON THE CONTROLLER. Override per run with
-# KIWI_SRC=/path/to/kiwi make app service=kiwi.
-kiwi_src_dir: "{{ lookup('ansible.builtin.env', 'KIWI_SRC', default='~/Prog/kiwi') | expanduser }}"
+# The image tag is the commit kiwi_version resolves to (12 chars), so a moving
+# branch gives a new tag on each new commit.
 
-# Where the controller writes the image tarballs before it copies them. Kept
-# outside kiwi_src_dir so the build never makes the checkout dirty.
-kiwi_image_cache_dir: "{{ '~/.cache/kiwi-images' | expanduser }}"
+# Repo the controller clones, with ITS git credentials (SSH key or a git
+# credential helper with access to the private repo).
+kiwi_repo: "git@github.com:owodunni/kiwi.git"
 
-# Set true (-e kiwi_allow_dirty=true) only to test uncommitted kiwi code. The
-# tag then gets a "-dirty" suffix and is rebuilt on every run.
-kiwi_allow_dirty: false
+# What to deploy: a tag, branch or commit (the `default=` below). Pin a tag or
+# commit there for a release, like mailcow_version. Override for one run:
+#   KIWI_VERSION=<ref> make app service=kiwi
+kiwi_version: "{{ lookup('ansible.builtin.env', 'KIWI_VERSION', default='main') }}"
+
+# Ansible's own clone ON THE CONTROLLER. Not for hand edits: each run resets
+# it to kiwi_version (force).
+kiwi_src_dir: "{{ '~/.cache/kiwi/src' | expanduser }}"
+
+# Where the controller writes the image tarballs before it copies them.
+kiwi_image_cache_dir: "{{ '~/.cache/kiwi/images' | expanduser }}"
 
 # Image names. One image per kiwi project; each compose file runs several
 # services (migrate, api, ...) from it.

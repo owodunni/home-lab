@@ -1,54 +1,33 @@
 ---
-# Resolve the image tag from the controller's kiwi checkout. Runs once per
-# play on the controller; set_fact with run_once applies to every host.
+# Check out kiwi_version (tag, branch or commit) in the controller's cache
+# clone and set the image tag to its commit. Runs once per play on the
+# controller; set_fact with run_once applies to every host.
 # See group_vars/kiwi/main.yml "Source and images".
 
-- name: Check the kiwi checkout exists on the controller
-  ansible.builtin.stat:
-    path: "{{ kiwi_src_dir }}/indexer/docker-compose.yml"
+- name: Check out the requested kiwi version on the controller
+  # WHAT: clone kiwi_repo into kiwi_src_dir on the first run; fetch and check
+  #   out kiwi_version on every run (detached for a tag or commit).
+  # WHY force: the cache clone is Ansible's alone; a stray edit there must
+  #   never end up in an image.
+  # Uses the controller's own git credentials (the repo is private).
+  ansible.builtin.git:
+    repo: "{{ kiwi_repo }}"
+    dest: "{{ kiwi_src_dir }}"
+    version: "{{ kiwi_version }}"
+    force: true
   delegate_to: localhost
   become: false
   run_once: true
-  register: kiwi_src_stat
+  register: kiwi_src_git
 
-- name: Fail if there is no kiwi checkout
-  ansible.builtin.assert:
-    that: kiwi_src_stat.stat.exists
-    fail_msg: >-
-      No kiwi checkout at {{ kiwi_src_dir }}. Clone it there, or run with
-      KIWI_SRC=/path/to/kiwi make app service=kiwi.
-  run_once: true
-
-- name: Read the kiwi commit
-  ansible.builtin.command:
-    argv: [git, -C, "{{ kiwi_src_dir }}", rev-parse, --short=12, HEAD]
-  delegate_to: localhost
-  become: false
-  run_once: true
-  changed_when: false
-  register: kiwi_src_commit
-
-- name: Read the kiwi checkout status
-  ansible.builtin.command:
-    argv: [git, -C, "{{ kiwi_src_dir }}", status, --porcelain]
-  delegate_to: localhost
-  become: false
-  run_once: true
-  changed_when: false
-  register: kiwi_src_status
-
-- name: Fail on a dirty kiwi checkout
-  # The tag must name committed code, or two different builds share one tag
-  # and the hosts keep the stale image (they skip a tag they already have).
-  ansible.builtin.assert:
-    that: kiwi_src_status.stdout | length == 0 or kiwi_allow_dirty | bool
-    fail_msg: >-
-      {{ kiwi_src_dir }} has uncommitted changes. Commit or stash them, or
-      pass -e kiwi_allow_dirty=true to test them.
-  run_once: true
-
-- name: Set the image tag
+- name: Set the image tag to the commit
+  # A commit, never the branch or tag name: a moving branch then gives a new
+  # tag, and a host that has the tag already has exactly that code.
   ansible.builtin.set_fact:
-    kiwi_image_tag: >-
-      {{ kiwi_src_commit.stdout }}{{ '-dirty' if kiwi_src_status.stdout | length > 0 else '' }}
+    kiwi_image_tag: "{{ kiwi_src_git.after[:12] }}"
+  run_once: true
+
+- name: Show the kiwi version being deployed
+  ansible.builtin.debug:
+    msg: "kiwi {{ kiwi_version }} = commit {{ kiwi_image_tag }}"
   run_once: true

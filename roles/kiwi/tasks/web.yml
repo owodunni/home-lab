@@ -13,7 +13,7 @@
     group: root
     mode: "0750"
 
-- name: Copy kiwi's web compose file from the controller checkout
+- name: Copy kiwi's web compose file from the controller's clone
   ansible.builtin.copy:
     src: "{{ kiwi_src_dir }}/web/docker-compose.yml"
     dest: "{{ kiwi_dir }}/web/docker-compose.yml"
