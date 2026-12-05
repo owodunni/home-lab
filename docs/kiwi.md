@@ -90,10 +90,14 @@ Jellyfin and Immich.
    (domain level) mode, assigned to the embedded outpost, for `kiwi`,
    `kiwi-indexer` and `kiwi-crawler` (same steps as the *arr apps,
    `docs/media-stack-migration.md`).
-5. **Deploy.** `make app service=kiwi`.
-6. **Firewall, monitoring, backups.** `make security` (Postgres rule on valen),
-   `uv run ansible-playbook playbooks/backup-freshness.yml`, `make monitoring`,
-   `make backup` (offsite mirror of `kiwi-postgres-backup`).
+5. **Firewall.** `make security`, before the first deploy. It opens Postgres
+   (`:5432`) on valen to the LAN. Without it the crawler `migrate` on
+   pi-cm5-4 stops with `CONNECT_TIMEOUT 192.168.1.197:5432` (valen's
+   DOCKER-USER chain drops it) and the deploy fails.
+6. **Deploy.** `make app service=kiwi`.
+   Then monitoring and backups: `uv run ansible-playbook
+   playbooks/backup-freshness.yml`, `make monitoring`, `make backup` (offsite
+   mirror of `kiwi-postgres-backup`).
 7. **GPU worker** (below).
 8. **Cut-over from the MVP** (below).
 
