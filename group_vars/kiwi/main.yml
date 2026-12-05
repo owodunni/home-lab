@@ -132,6 +132,7 @@ kiwi_garage_keys:
   - name: "{{ kiwi_backup_s3_bucket }}"
     access_key: "{{ vault_kiwi_backup_s3_access_key }}"
     secret_key: "{{ vault_kiwi_backup_s3_secret_key }}"
+
 kiwi_garage_grants:
   # Crawler only uploads (PutObject; checked in kiwi crawler/src/raw.ts).
   - {bucket: "{{ kiwi_raw_s3_bucket }}", key: kiwi-crawler, flags: "--write"}
@@ -153,3 +154,9 @@ kiwi_garage_grants:
 kiwi_tokens:
   - {name: crawler, token: "{{ vault_kiwi_crawler_token }}", scopes: [crawler]}
   - {name: web, token: "{{ vault_kiwi_web_token }}", scopes: [search]}
+
+# Indexer UI HTTP Basic auth (KIWI_UI_AUTH, needs kiwi with that setting).
+# false: Authentik forward-auth on kiwi-indexer.jardoole.xyz is the only login.
+# With it on and no `ui`-scoped token above, the UI could not be opened at all
+# (a second login that no password passed).
+kiwi_indexer_ui_auth: false

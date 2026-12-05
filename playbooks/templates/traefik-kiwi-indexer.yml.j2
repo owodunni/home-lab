@@ -2,7 +2,8 @@
 #
 # Wildcard cert via certResolver (traefik-wildcard-tls.yml.j2). Traefik is
 # co-located with the service, so the upstream is loopback. Gated by the
-# shared Authentik forward-auth middleware: the indexer UI has no auth.
+# shared Authentik forward-auth middleware: the only login (the indexer UI's
+# own Basic auth is off, KIWI_UI_AUTH=false).
 
 http:
   routers:
