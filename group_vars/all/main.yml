@@ -206,6 +206,14 @@ alloy_user_groups: "{{ ['systemd-journal'] + (['docker'] if 'services' in group_
 # hash are the secrets. See group_vars/monitoring (Traefik basic-auth middleware).
 loki_push_username: "alloy"
 
+# Basic-auth username an app presents to Tempo's OTLP push route
+# (tempo.<domain>, playbooks/tempo.yml). Here, not in group_vars/monitoring,
+# because both sides read it: the Traefik middleware on [monitoring] and the
+# apps that send traces (today Kiwi, roles/kiwi). The password is the vaulted
+# vault_tempo_push_password (group_vars/all/vault.yml); its htpasswd hash is
+# vault_tempo_push_htpasswd (group_vars/monitoring/vault.yml).
+tempo_push_username: "otlp"
+
 # Alloy River config. Templated per host: the Docker block is emitted only where
 # Docker runs. auth_enabled is off in Loki, so no tenant header is needed.
 alloy_config: |

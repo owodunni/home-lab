@@ -155,6 +155,9 @@ monitoring_blackbox_services:
   # unauthenticated probe only reaches the 401 challenge (Traefik up, backend
   # unverified) — same false-green as forward-auth. Cert coverage only.
   loki: {kind: edge, url: "https://loki.{{ traefik_domain }}"}
+  # Tempo's OTLP push route: same basic-auth middleware pattern as Loki, so
+  # cert coverage only. Liveness: the loopback `tempo` scrape job + InstanceDown.
+  tempo: {kind: edge, url: "https://tempo.{{ traefik_domain }}"}
 
 # Probe target lists DERIVED from the registry (edit the registry, not these).
 # The scrape job labels each group with probe_kind so the liveness alert scopes
@@ -287,6 +290,13 @@ prometheus_scrape_configs:
     static_configs:
       - targets:
           - "localhost:9093"
+  # Tempo's own /metrics on its loopback HTTP port. Its blackbox probe is
+  # kind: edge (basic-auth 401 only), so this scrape + InstanceDown is what
+  # alerts when Tempo is down.
+  - job_name: "tempo"
+    static_configs:
+      - targets:
+          - "localhost:3200"
 
 prometheus_alert_rules:
   - alert: InstanceDown
@@ -729,6 +739,92 @@ loki_ruler_alerts:
             self-recovered; if it recurs the app is crash-looping.{% endraw %}
 
 # ============================================================================
+# Tempo (grafana.grafana collection) — distributed trace store
+# ============================================================================
+# What: Tempo (monolithic, single process) on the monitoring host stores the
+#       OpenTelemetry traces apps push over OTLP/HTTP. Blocks live in Garage S3
+#       on valen (like Loki), the WAL on the Pi. Loopback-bound; Traefik fronts
+#       tempo.<domain> (basic-auth) as the push endpoint; Grafana reads
+#       localhost:3200.
+# Why:  Kiwi (crawler, indexer, web, GPU worker) emits OTel traces, and a web
+#       search -> indexer -> Postgres/S3 path is one trace. Metrics and logs
+#       cannot show where the time of one request goes. Tempo, not Jaeger:
+#       Grafana is already the UI, storage is the same Garage S3 as Loki, and
+#       the deploy is the same grafana.grafana role pattern.
+# Resolves: no store for OpenTelemetry traces in the monitoring stack.
+# ============================================================================
+# Pin. Unlike Loki/Alloy, the role installs the .deb from GitHub releases (not
+# the rolling apt repo), so apt dist-upgrade does not move it: bump it here.
+# 3.x config: `ingester`, `compactor` and `metrics_generator_client` sections
+# were REMOVED (compaction/retention moved to backend_scheduler/backend_worker,
+# in-process in monolithic mode; no Kafka in monolithic mode). Do not set
+# tempo_compactor: the role renders it as a top-level `compactor:` key, which
+# 3.x rejects. The role validates the config (`tempo -config.verify`) before it
+# writes it, so a bad key fails the deploy instead of breaking Tempo.
+tempo_version: "3.1.1"
+
+# Loopback only. tempo_http_listen_address also drives the role's /ready check.
+tempo_http_listen_address: "127.0.0.1"
+tempo_http_listen_port: 3200
+
+# No phone-home usage stats.
+tempo_report_usage: false
+
+# Restated whole (an Ansible var override is not a deep merge). gRPC (9095)
+# is internal to the single process: loopback too.
+tempo_server:
+  http_listen_address: "{{ tempo_http_listen_address }}"
+  http_listen_port: "{{ tempo_http_listen_port }}"
+  grpc_listen_address: "127.0.0.1"
+  log_level: warn
+
+# What: OTLP over HTTP only (:4318, loopback). The role default is gRPC :4317
+#   on 0.0.0.0.
+# Why: the Kiwi SDKs export OTLP/HTTP protobuf (kiwi docs/tracing.md), and
+#   Traefik proxies HTTP. Nothing listens beyond loopback.
+tempo_otlp_http_port: 4318
+tempo_distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: "127.0.0.1:{{ tempo_otlp_http_port }}"
+
+# Non-secret S3 coordinates; the key pair is vaulted (vault_tempo_s3_*). The
+# bucket is provisioned on Garage by playbooks/tempo.yml (garage-keys
+# convention). Not in backup_mirror_buckets: traces are short-lived debug
+# data, not worth an offsite copy.
+tempo_s3_bucket: "tempo"
+
+tempo_storage:
+  trace:
+    backend: s3
+    wal:
+      path: "{{ tempo_working_path }}/wal"
+    s3:
+      bucket: "{{ tempo_s3_bucket }}"
+      endpoint: "s3.{{ traefik_domain }}"
+      region: "{{ garage_s3_region }}"
+      access_key: "{{ vault_tempo_s3_access_key }}"
+      secret_key: "{{ vault_tempo_s3_secret_key }}"
+      forcepathstyle: true
+
+# What: no metrics-generator. Empty overrides of the role's defaults.
+# Why: the role default turns on service-graphs/span-metrics and remote-writes
+#   them to http://prometheus:9090, a placeholder host that does not resolve,
+#   and our Prometheus has no remote-write receiver. A service graph in Grafana
+#   is a later step (needs --web.enable-remote-write-receiver).
+tempo_metrics_generator: {}
+
+# 14-day trace retention (the 3.x global default is also 336h; explicit so a
+# change is a one-line edit). Set as the per-tenant default: the global keys
+# live under backend_worker/backend_scheduler, which the role cannot render.
+tempo_overrides:
+  defaults:
+    compaction:
+      block_retention: 336h
+
+# ============================================================================
 # Alertmanager
 # ============================================================================
 alertmanager_version: "0.28.1"
@@ -845,6 +941,32 @@ grafana_datasources:
     type: loki
     url: "http://localhost:3100"
     access: proxy
+  # Tempo on this same host (see the Tempo section above), over loopback. The
+  # Traefik route is the OTLP push endpoint only; queries use :3200 directly.
+  - name: Tempo
+    type: tempo
+    url: "http://localhost:{{ tempo_http_listen_port }}"
+    access: proxy
+    jsonData:
+      # What: "Logs for this span" opens Loki on the containers whose name
+      #   holds the span's service.name, +-5 min around the span.
+      # Why: Kiwi names a process `indexer-api`, `crawler-crawl`, `web`, ...
+      #   and compose names its container kiwi-indexer-api-1,
+      #   kiwi-crawler-crawl-1, kiwi-web-web-1, so a substring match finds
+      #   the container. Kiwi logs carry no trace ID, so filter by time, not ID.
+      # P8E80F9AEF21F6940 is the Loki datasource's UID: Grafana derives a
+      # missing UID from the name ("P" + hex(sha256("Loki")[:8])), the same
+      # rule as the Prometheus UID in grafana_dashboards below.
+      tracesToLogsV2:
+        datasourceUid: P8E80F9AEF21F6940
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: false
+        filterBySpanID: false
+        customQuery: true
+        query: '{job="docker", container=~".*${__span.tags["service.name"]}.*"}'
+      nodeGraph:
+        enabled: true
 
 # Local dashboard JSON directory (controller-side), provisioned by the
 # grafana.grafana role alongside the grafana.com downloads below. Absolute path
