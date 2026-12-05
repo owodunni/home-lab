@@ -1,7 +1,7 @@
 # Kiwi Deploy Design (draft)
 
 **Date:** 2026-12-05
-**Status:** Draft — open questions in [Issues](#issues-for-discussion)
+**Status:** Implemented (`playbooks/kiwi.yml`, runbook `docs/kiwi.md`). Issues 1 and 4 decided; the rest still open.
 **Source:** kiwi repo `docs/v2/deploy.md` (V2 deploy guide) and `docs/v2/README.md`.
 
 ## Goal
@@ -16,8 +16,9 @@ inventory).
 Kiwi ships its own compose files (`indexer/`, `crawler/`, `web/`), like mailcow.
 So, as for mailcow, we do **not** write compose files here. The role:
 
-1. Clones the kiwi repo at a pinned commit (`kiwi_version`) to `/opt/kiwi`.
-   Version bump + re-run is the upgrade path.
+1. Builds the images on the controller from its local kiwi checkout (tag =
+   commit), copies them to each host and `docker load`s them, and copies the
+   compose files. No clone on the hosts (decision on issue 4).
 2. Templates one `.env` for each project folder it runs on that host (mode 0600).
 3. Templates a `docker-compose.override.yml` for each project folder: prod-only
    changes (Postgres service and backup sidecars on the indexer host, image
@@ -30,8 +31,8 @@ So, as for mailcow, we do **not** write compose files here. The role:
 | Group (new) | Host | Runs |
 |---|---|---|
 | `[kiwi_indexer]` | valen | Postgres 18 + pgvector, `migrate`, `api`, `ui`, `worker-cpu`, pg-dump + restic sidecars |
-| `[kiwi_crawler]` | a Pi — **see issue 1** | `migrate`, `app`, `crawl`, `gluetun` |
-| `[kiwi_web]` | a Pi — **see issue 1** | `web` |
+| `[kiwi_crawler]` | pi-cm5-4 (issue 1) | `migrate`, `app`, `crawl`, `gluetun` |
+| `[kiwi_web]` | pi-cm5-4 (issue 1) | `web` |
 | `[kiwi:children]` | the three above | carries the shared `group_vars/kiwi/` |
 
 One group per component keeps the one-line-move rule. `playbooks/kiwi.yml` keeps
@@ -94,8 +95,7 @@ re-derive), as kiwi decided.
 ### Secrets (`group_vars/kiwi/vault.yml`)
 
 Postgres superuser + three role passwords, three Garage key pairs, two API tokens
-(`crawler`, `web`), ProtonVPN WireGuard private key, restic password, repo
-deploy key (issue 4). The GPU PC gets its values by hand from the vault.
+(`crawler`, `web`), ProtonVPN WireGuard private key, restic password. The GPU PC gets its values by hand from the vault.
 
 ## Issues for discussion
 
@@ -105,7 +105,8 @@ deploy key (issue 4). The GPU PC gets its values by hand from the vault.
    credentials". Kiwi on it breaks that. pi-cm5-1 is RAM-starved, pi-cm5-3 is the
    house DNS, pi-cm5-2 is taking Forgejo. Options: (a) pi-cm5-2 next to Forgejo
    (it is already in `[ingress]`); (b) pi-cm5-4 and move the runner; (c) all on
-   valen (see issue 2). **Proposal: (a).**
+   valen (see issue 2). **Decided (2026-12-05): pi-cm5-4**, added to
+   `[ingress]`. Still open: where the Forgejo runner goes, or accept both on it.
 2. **valen RAM.** Kiwi asks about 8 GB of valen's 16 GB. That budget was written
    with only the arr stack on valen. Since then: Immich (ML 2–4 GB), mailcow
    (ClamAV, MariaDB, SOGo), Garage, Traefik. Measure first (cadvisor/Grafana).
@@ -118,11 +119,12 @@ deploy key (issue 4). The GPU PC gets its values by hand from the vault.
    clone needs a read-only deploy key (vault). Building on the hosts is slow and
    wears the Pi eMMC (`pnpm install` of Node 26). Proposal: kiwi CI builds
    multi-arch images to `ghcr.io` (later the Forgejo registry), tag = commit SHA;
-   the override sets `image:` and the hosts only pull. Kiwi change: a build
-   workflow, and `image: ${KIWI_IMAGE:-kiwi-indexer}` style names.
+   the override sets `image:` and the hosts only pull. **Decided (2026-12-05):
+   the controller builds the images and loads them onto the hosts**
+   (`roles/kiwi/tasks/image.yml`). No registry, no deploy key.
 5. **Hard-coded valen IP in kiwi compose files.** `extra_hosts` and
-   `FIREWALL_OUTBOUND_SUBNETS: 192.168.1.197/32` are literals. A compose override
-   cannot remove list entries (they merge). Kiwi change: env vars
+   `FIREWALL_OUTBOUND_SUBNETS: 192.168.1.197/32` are literals. **Done here** with
+   compose `!override` (docker compose >= 2.24.4). Optional kiwi change: env vars
    (`KIWI_LAN_IP`, `KIWI_OUTBOUND_SUBNETS`), templated here from
    `hostvars[groups['kiwi_indexer'][0]].ansible_host`. On valen the indexer's
    `extra_hosts` pin is not needed (AdGuard split-horizon). Only gluetun needs it.
@@ -150,7 +152,6 @@ deploy key (issue 4). The GPU PC gets its values by hand from the vault.
 
 ## Kiwi repo changes (proposed)
 
-- Parametrize the valen IP and outbound subnets (issue 5).
-- Image name variables + a CI image build (issue 4).
+- Optional: parametrize the valen IP and outbound subnets (issue 5).
 - `docs/v2/deploy.md`: loopback binds + Traefik names, backups via home-lab,
   remove `kiwi-backup`, fix the iGPU statement (issues 3, 6, 7).
