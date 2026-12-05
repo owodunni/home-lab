@@ -9,7 +9,8 @@
 # The platform comes from the host's facts, so a one-line move to a host with
 # another CPU needs no edit. Building for another CPU than the controller's
 # needs QEMU emulation in the controller's Docker (Docker Desktop has it;
-# Linux: docker run --privileged --rm tonistiigi/binfmt --install all).
+# Linux: see docs/kiwi.md). Without it the build stops with
+# "exec /bin/sh: exec format error".
 
 - name: "Check if the host has the image {{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
   community.docker.docker_image_info:

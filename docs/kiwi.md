@@ -42,8 +42,19 @@ back: deploy the old ref again (the old image is still on the hosts until the pr
 Schema changes are expand/contract (kiwi rule), so one step back is safe.
 
 The controller needs git access to the private kiwi repo (`kiwi_repo`, SSH by
-default) and Docker with buildx. valen is amd64, the Pi arm64: on an
-Apple Silicon Mac, Docker Desktop emulates amd64 for the indexer build.
+default) and Docker with buildx. valen is amd64, the Pi arm64, so the
+controller must emulate the other CPU. On an Apple Silicon Mac, Docker Desktop
+already emulates amd64. On a Linux (amd64) controller, register QEMU for arm64,
+or the crawler/web builds stop with `exec /bin/sh: exec format error`:
+
+```bash
+# Arch/CachyOS: persistent, systemd-binfmt registers it at every boot
+sudo pacman -S qemu-user-static qemu-user-static-binfmt
+# Other distros (lost at reboot):
+docker run --privileged --rm tonistiigi/binfmt --install arm64
+```
+
+Check: `ls /proc/sys/fs/binfmt_misc/qemu-aarch64` must exist.
 
 ### Query text model (iGPU)
 
