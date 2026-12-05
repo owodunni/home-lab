@@ -110,12 +110,8 @@ kiwi_models_s3_bucket: "kiwi-models"
 # restic repo of the Postgres dumps. Backed up offsite (backup_mirror_buckets).
 # Replaces the kiwi guide's own pg_dump job and its kiwi-backup bucket.
 kiwi_backup_s3_bucket: "kiwi-postgres-backup"
-
-# MVP buckets. Kept only for the one-time cut-over (docs/kiwi.md); remove them
-# and their keys after it. kiwi-inbox: the MVP crawler's drops + state;
-# kiwi-thumbs: MVP thumbnails.
-kiwi_inbox_s3_bucket: "kiwi-inbox"
-kiwi_thumbs_s3_bucket: "kiwi-thumbs"
+# No MVP buckets: V2 started empty (2026-12-05), so kiwi-inbox and kiwi-thumbs
+# and their keys were deleted instead of migrated (docs/kiwi.md).
 
 # Keys and their grants, provisioned by the first play in playbooks/kiwi.yml.
 # One key per CLIENT (not per bucket) because the clients need different
@@ -136,14 +132,6 @@ kiwi_garage_keys:
   - name: "{{ kiwi_backup_s3_bucket }}"
     access_key: "{{ vault_kiwi_backup_s3_access_key }}"
     secret_key: "{{ vault_kiwi_backup_s3_secret_key }}"
-  # MVP keys (key name = bucket name, as first provisioned). Cut-over only.
-  - name: "{{ kiwi_inbox_s3_bucket }}"
-    access_key: "{{ vault_kiwi_inbox_s3_access_key }}"
-    secret_key: "{{ vault_kiwi_inbox_s3_secret_key }}"
-  - name: "{{ kiwi_thumbs_s3_bucket }}"
-    access_key: "{{ vault_kiwi_thumbs_s3_access_key }}"
-    secret_key: "{{ vault_kiwi_thumbs_s3_secret_key }}"
-
 kiwi_garage_grants:
   # Crawler only uploads (PutObject; checked in kiwi crawler/src/raw.ts).
   - {bucket: "{{ kiwi_raw_s3_bucket }}", key: kiwi-crawler, flags: "--write"}
@@ -156,9 +144,6 @@ kiwi_garage_grants:
   - {bucket: "{{ kiwi_media_s3_bucket }}", key: kiwi-gpu, flags: "--read"}
   - {bucket: "{{ kiwi_models_s3_bucket }}", key: kiwi-gpu, flags: "--read --write"}
   - {bucket: "{{ kiwi_backup_s3_bucket }}", key: "{{ kiwi_backup_s3_bucket }}", flags: "--read --write"}
-  # MVP buckets, cut-over only (the crawler's copy-mvp-images reads kiwi-inbox).
-  - {bucket: "{{ kiwi_inbox_s3_bucket }}", key: "{{ kiwi_inbox_s3_bucket }}", flags: "--read --write"}
-  - {bucket: "{{ kiwi_thumbs_s3_bucket }}", key: "{{ kiwi_thumbs_s3_bucket }}", flags: "--read --write"}
 
 # ============================================================================
 # API tokens (indexer KIWI_TOKENS)

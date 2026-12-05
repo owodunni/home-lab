@@ -20,8 +20,6 @@
 #   vault_kiwi_wireguard_private_key,
 #   the [Interface] PrivateKey of a ProtonVPN WireGuard config
 #   (account.proton.me -> VPN -> WireGuard). It cannot be generated.
-# Not handled: the MVP keys vault_kiwi_inbox_s3_* / vault_kiwi_thumbs_s3_*
-#   (they exist already; they go away after the cut-over, docs/kiwi.md).
 #
 # After it adds Garage keys, run `make app service=kiwi` to import them.
 set -euo pipefail

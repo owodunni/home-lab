@@ -99,7 +99,6 @@ Jellyfin and Immich.
    playbooks/backup-freshness.yml`, `make monitoring`, `make backup` (offsite
    mirror of `kiwi-postgres-backup`).
 7. **GPU worker** (below).
-8. **Cut-over from the MVP** (below).
 
 ## GPU worker (developer PC)
 
@@ -110,30 +109,19 @@ Not in the inventory. Follow kiwi `docs/v2/deploy.md` §6.4. Values for
 |---|---|
 | `KIWI_DATABASE_URL` | `postgresql://indexer_gpu:<vault_kiwi_indexer_gpu_db_password>@192.168.1.197:5432/indexer` |
 | `KIWI_S3_ENDPOINT`, `KIWI_S3_REGION` | `https://s3.jardoole.xyz`, `garage` |
-| `KIWI_RAW_S3_*`, `KIWI_MEDIA_S3_*`, `KIWI_MODELS_S3_*` | `vault_kiwi_gpu_s3_*` (one key, rights per bucket) |
+| `KIWI_RAW_S3_*`, `KIWI_MEDIA_S3_*`, `KIWI_MODELS_S3_*` | the same pair for all three: `vault_kiwi_gpu_s3_access_key` / `_secret_key`. The vault has one key per client, not per bucket; `kiwi_garage_grants` gives it read on raw and media, read and write on models. |
 
 Postgres accepts `indexer_gpu` only from `kiwi_gpu_db_cidrs`
 (`group_vars/kiwi_indexer/main.yml`), today the personal VLAN
 `192.168.10.0/24`. Give the PC a DHCP reservation and narrow it.
 
-## Cut-over from the MVP (one time)
+## No MVP data
 
-kiwi `docs/v2/deploy.md` §9, on pi-cm5-4 in `/opt/kiwi/crawler`:
-
-Put the MVP `crawler.sqlite`, `crawl-rules.json` and `blocklist.json` (from
-`kiwi-inbox`) in `/tmp/mvp` on pi-cm5-4 (the blocklist on valen). The image
-entrypoints are `pnpm -s` (crawler) and `indexer` (indexer).
-
-1. Right after the first `make app service=kiwi`: `docker compose stop crawl`
-   (an empty frontier crawls nothing, so the few seconds do no harm).
-2. Import: `docker compose run --rm -v /tmp/mvp:/mvp app import-mvp /mvp/crawler.sqlite /mvp/crawl-rules.json`.
-3. Images: `docker compose run --rm -e KIWI_INBOX_S3_ACCESS_KEY=... -e KIWI_INBOX_S3_SECRET_KEY=... app copy-mvp-images`
-   (the `kiwi-inbox` key from the vault). Resumable.
-4. Blocklist, on valen in `/opt/kiwi/indexer`: `docker compose run --rm -v /tmp/mvp:/mvp api blocklist-import /mvp/blocklist.json`.
-5. `docker compose start crawl`.
-6. After the check: remove `kiwi-inbox` / `kiwi-thumbs` from `kiwi_garage_keys`
-   and `kiwi_garage_grants`, delete the buckets and keys with the `garage`
-   CLI, and remove the two MVP key pairs from the vault.
+V2 started empty (2026-12-05): the MVP crawl state, its images and the dev
+indexer database were deleted, not migrated. The kiwi guide's cut-over
+(`docs/v2/deploy.md` §9: `import-mvp`, `copy-mvp-images`) does not apply here.
+The MVP buckets `kiwi-inbox` and `kiwi-thumbs` and their keys are gone from
+Garage and from `group_vars/kiwi`.
 
 ## Backups
 
