@@ -19,12 +19,16 @@ kiwi_wireguard_public_key: "IjsYenMdJFqbaNdVDx9t9NROTkA4EHBpXVejC36E1Wk="
 kiwi_wireguard_endpoint_ip: "62.93.166.122"
 kiwi_wireguard_endpoint_port: 51820
 
-# WHAT: names the crawl container must reach on the LAN, pinned to the indexer
-#   host, and let past gluetun's firewall and DNS rebinding protection.
+# WHAT: names the crawl container must reach on the LAN, each pinned to its
+#   host's LAN IP, and let past gluetun's firewall (FIREWALL_OUTBOUND_SUBNETS,
+#   one /32 per distinct IP) and DNS rebinding protection.
 # WHY: inside the VPN, DNS is Proton's: it returns the public Cloudflare
 #   records, which cannot reach the LAN (HTTP 522). kiwi's compose file has
 #   these as literals for valen; roles/kiwi overrides them from the inventory.
-# RESOLVES: crawl failing to upload to Garage or push to the indexer API.
-kiwi_crawl_lan_hostnames:
-  - "{{ kiwi_s3_hostname }}"
-  - "{{ kiwi_api_hostname }}"
+#   Tempo is on the monitoring host, not valen, so it needs its own IP.
+# RESOLVES: crawl failing to upload to Garage, push to the indexer API, or
+#   send traces to Tempo.
+kiwi_crawl_lan_hosts:
+  - {name: "{{ kiwi_s3_hostname }}", ip: "{{ kiwi_indexer_ip }}"}
+  - {name: "{{ kiwi_api_hostname }}", ip: "{{ kiwi_indexer_ip }}"}
+  - {name: "{{ kiwi_otlp_hostname }}", ip: "{{ kiwi_otlp_ip }}"}

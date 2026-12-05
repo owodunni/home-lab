@@ -21,12 +21,13 @@ services:
     image: "{{ kiwi_gluetun_image }}"
     environment:
       # The crawl container shares this network namespace. Let it reach the
-      # indexer host on the LAN (Postgres, Garage and the API via Traefik).
-      FIREWALL_OUTBOUND_SUBNETS: "{{ kiwi_indexer_ip }}/32"
-      DNS_REBINDING_PROTECTION_EXEMPT_HOSTNAMES: "{{ kiwi_crawl_lan_hostnames | join(',') }}"
+      # LAN hosts it needs: the indexer host (Postgres, Garage and the API via
+      # Traefik) and the monitoring host (Tempo via Traefik).
+      FIREWALL_OUTBOUND_SUBNETS: "{{ kiwi_crawl_lan_hosts | map(attribute='ip') | unique | map('regex_replace', '$', '/32') | join(',') }}"
+      DNS_REBINDING_PROTECTION_EXEMPT_HOSTNAMES: "{{ kiwi_crawl_lan_hosts | map(attribute='name') | join(',') }}"
     # Proton's DNS gives the public Cloudflare records: pin the LAN names.
     extra_hosts: !override
-{% for name in kiwi_crawl_lan_hostnames %}
-      - "{{ name }}:{{ kiwi_indexer_ip }}"
+{% for host in kiwi_crawl_lan_hosts %}
+      - "{{ host.name }}:{{ host.ip }}"
 {% endfor %}
     {{ logging }}

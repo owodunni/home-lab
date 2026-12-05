@@ -89,6 +89,36 @@ kiwi_indexer_db_user: indexer
 kiwi_indexer_gpu_db_user: indexer_gpu
 
 # ============================================================================
+# Tracing (OpenTelemetry -> Tempo)
+# ============================================================================
+# WHAT: every Kiwi process sends OTLP/HTTP traces to Tempo on the monitoring
+#   host, through its Traefik push route (basic-auth). Rendered into the
+#   indexer, crawler and web .env files as OTEL_EXPORTER_OTLP_ENDPOINT and
+#   OTEL_EXPORTER_OTLP_HEADERS (kiwi docs/tracing.md). OTEL_SERVICE_NAME is NOT
+#   set: kiwi names each process itself (indexer-api, crawler-crawl, ...).
+# WHY: Kiwi is instrumented but tracing is off until the endpoint is set.
+#   Direct to Tempo, not via the host's Alloy: kiwi's compose files already
+#   pass the header variable, and a container cannot reach a host-local Alloy
+#   past Docker and ufw without new firewall rules.
+# RESOLVES: Kiwi traces (web search -> indexer -> Postgres/S3) in Grafana.
+#
+# false: the .env files get empty values and kiwi turns tracing off.
+kiwi_tracing_enabled: true
+kiwi_otlp_hostname: "tempo.{{ traefik_domain }}"
+kiwi_otlp_endpoint: "https://{{ kiwi_otlp_hostname }}"
+# The OTel header list is "key=value" with URL-encoded values (the space in
+# "Basic <b64>" must be %20, or the Python SDK drops the header).
+# tempo_push_username: group_vars/all. vault_tempo_push_password:
+# group_vars/all/vault.yml (playbooks/tempo.yml has the setup).
+kiwi_otlp_headers: >-
+  Authorization={{ ('Basic ' ~ (tempo_push_username ~ ':' ~ vault_tempo_push_password)
+  | b64encode) | urlencode }}
+# LAN IP of the monitoring host (Tempo + its Traefik). The crawl container is
+# behind the VPN and needs it pinned (group_vars/kiwi_crawler). From the
+# firewall alias for that host, so the IP is kept in one place.
+kiwi_otlp_ip: "{{ firewall_source_aliases.monitoring_host }}"
+
+# ============================================================================
 # Garage S3
 # ============================================================================
 kiwi_s3_endpoint: "https://s3.jardoole.xyz"
