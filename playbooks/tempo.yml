@@ -1,0 +1,125 @@
+---
+# Deploy the Tempo trace store on the monitoring host, backed by Garage S3.
+#
+# What: Provisions a `tempo` bucket + API key on Garage (valen), then installs
+#       Tempo (grafana.grafana.tempo, monolithic) on the [monitoring] host:
+#       HTTP API on loopback :3200 (Grafana), OTLP/HTTP receiver on loopback
+#       :4318, trace blocks in that bucket. Drops a Traefik dynamic config so
+#       tempo.jardoole.xyz routes to the OTLP receiver behind a basic-auth
+#       middleware — the endpoint apps push traces to.
+# Why:  Kiwi emits OpenTelemetry traces (kiwi docs/tracing.md). The stack had
+#       metrics (Prometheus) and logs (Loki) but no trace store. Tempo matches
+#       Loki: same Grafana UI, same Garage S3 storage, same push-route pattern.
+#       See group_vars/monitoring/main.yml (Tempo section).
+# Resolves: no OpenTelemetry trace backend.
+#
+# Prerequisites:
+#   - Garage installed and running on the [garage] host (service-infra layer).
+#     The first play needs the `garage` CLI to provision the bucket/key.
+#   - Traefik running on the monitoring host with conf.d at /etc/traefik/conf.d
+#     (pi-cm5-1 is in [ingress]).
+#   - AdGuard rewrite tempo.<domain> -> pi1 (group_vars/adguard/main.yml),
+#     then `make app service=adguard`.
+#
+# Vault vars required:
+#   group_vars/monitoring/vault.yml:
+#     vault_tempo_s3_access_key / vault_tempo_s3_secret_key — Garage key pair.
+#       Generate: scripts/garage-keygen.sh vault_tempo_s3
+#     vault_tempo_push_htpasswd — the BARE hash for the Traefik basic-auth
+#       middleware (NO "user:" prefix; the template prepends
+#       tempo_push_username). Generate: openssl passwd -apr1 '<password>'
+#   group_vars/all/vault.yml:
+#     vault_tempo_push_password — that <password> in plain text. The apps that
+#       push traces send it (roles/kiwi builds OTEL_EXPORTER_OTLP_HEADERS).
+
+- name: Provision the Tempo bucket and key on Garage
+  # Runs on the Garage host (valen) — the `garage` CLI lives there. Credentials
+  # and the bucket name travel with the Tempo config on the [monitoring] host,
+  # pulled here via hostvars so this play needs no edit if Tempo moves. All checks
+  # short-circuit on re-runs. Mirrors playbooks/loki.yml's first play.
+  hosts: garage
+  become: true
+  vars:
+    _tempo_host: "{{ groups['monitoring'][0] }}"
+    _garage_resources:
+      - bucket: "{{ hostvars[_tempo_host]['tempo_s3_bucket'] }}"
+        access_key: "{{ hostvars[_tempo_host]['vault_tempo_s3_access_key'] }}"
+        secret_key: "{{ hostvars[_tempo_host]['vault_tempo_s3_secret_key'] }}"
+  tasks:
+    - name: List existing Garage buckets
+      ansible.builtin.command:
+        cmd: garage bucket list
+      register: garage_bucket_list
+      changed_when: false
+
+    - name: Create the Tempo bucket
+      when: item.bucket not in garage_bucket_list.stdout
+      ansible.builtin.command:
+        cmd: garage bucket create {{ item.bucket }}
+      loop: "{{ _garage_resources }}"
+      loop_control:
+        label: "{{ item.bucket }}"
+      changed_when: true
+
+    - name: List existing Garage API keys
+      ansible.builtin.command:
+        cmd: garage key list
+      register: garage_key_list
+      changed_when: false
+
+    - name: Import the vaulted Tempo API key
+      # Bring-your-own creds so a rebuilt Garage accepts the same key with no
+      # manual step. --yes bypasses the interactive import confirmation.
+      when: item.bucket not in garage_key_list.stdout
+      ansible.builtin.command:
+        cmd: >
+          garage key import --yes
+          -n {{ item.bucket }}
+          {{ item.access_key }}
+          {{ item.secret_key }}
+      loop: "{{ _garage_resources }}"
+      loop_control:
+        label: "{{ item.bucket }}"
+      no_log: true  # secret key is on the command line
+      changed_when: true
+
+    - name: Read current grants on the Tempo bucket
+      ansible.builtin.command:
+        cmd: garage bucket info {{ item.bucket }}
+      loop: "{{ _garage_resources }}"
+      loop_control:
+        label: "{{ item.bucket }}"
+      register: garage_bucket_info
+      changed_when: false
+
+    - name: Grant the key read/write on its bucket
+      # Decoupled from key existence so an interrupted first run (key imported,
+      # grant skipped) self-heals on re-run — keying off the actual grant state.
+      # Bucket is positional here (unlike `garage key import -n`, a flag).
+      when: item.item.access_key not in item.stdout
+      ansible.builtin.command:
+        cmd: >
+          garage bucket allow
+          {{ item.item.bucket }}
+          --read --write
+          --key {{ item.item.access_key }}
+      loop: "{{ garage_bucket_info.results }}"
+      loop_control:
+        label: "{{ item.item.bucket }}"
+      changed_when: true
+
+- name: Deploy Tempo trace store
+  hosts: monitoring
+  become: true
+
+  roles:
+    - role: grafana.grafana.tempo
+
+  tasks:
+    - name: Deploy Traefik routing config for Tempo
+      ansible.builtin.template:
+        src: templates/traefik-tempo.yml.j2
+        dest: /etc/traefik/conf.d/tempo.yml
+        owner: traefik
+        group: traefik
+        mode: "0640"

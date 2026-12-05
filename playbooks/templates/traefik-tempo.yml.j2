@@ -1,0 +1,37 @@
+---
+# Traefik dynamic config for Tempo — managed by Ansible, do not edit manually.
+#
+# Routes tempo.{{ traefik_domain }} to Tempo's loopback OTLP/HTTP receiver
+# (:{{ tempo_otlp_http_port }}, /v1/traces), guarded by a basic-auth middleware:
+# apps (machines, not Authentik SSO users) push traces with the shared
+# credential. Only the receiver is routed, not Tempo's query API (:{{ tempo_http_listen_port }});
+# Grafana reads that over localhost. The wildcard cert
+# (*.{{ traefik_domain }}) is managed by traefik-wildcard-tls.yml.j2 (ingress
+# layer); this router just selects it.
+
+http:
+  routers:
+    tempo:
+      rule: "Host(`tempo.{{ traefik_domain }}`)"
+      service: tempo
+      middlewares:
+        - tempo-push-auth
+      tls:
+        certResolver: letsencrypt
+
+  middlewares:
+    # Traefik basicAuth needs "user:hash". The username comes from
+    # tempo_push_username (group_vars/all, the SAME var the apps send), so
+    # vault_tempo_push_htpasswd holds ONLY the bare hash, exactly what
+    # `openssl passwd -apr1 '<password>'` emits. The plain password is
+    # vault_tempo_push_password in group_vars/all/vault.yml.
+    tempo-push-auth:
+      basicAuth:
+        users:
+          - "{{ tempo_push_username }}:{{ vault_tempo_push_htpasswd }}"
+
+  services:
+    tempo:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:{{ tempo_otlp_http_port }}"

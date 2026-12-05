@@ -85,6 +85,9 @@ garage_local_template: "{{ playbook_dir }}/templates/garage.toml.j2"
 #   - Garage RPC :3901 — inter-node S3 protocol, no external client needs it.
 #   - Loki gRPC :9096 — internal Loki API, not the push route (443 covers
 #     the actual ingest path via Traefik).
+#   - Tempo memberlist :7946 — single-node ring, no peer joins it. Its HTTP
+#     (:3200), gRPC (:9095) and OTLP (:4318) bind loopback; 443 covers the
+#     OTLP push route (tempo.<domain>) via Traefik.
 firewall_rules_ingress:
   - name: traefik-https
     port: 443

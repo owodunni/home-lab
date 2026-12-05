@@ -133,6 +133,8 @@ adguard_rewrites:
     answer: "pi1.{{ traefik_domain }}"
   - domain: "loki.{{ traefik_domain }}"
     answer: "pi1.{{ traefik_domain }}"
+  - domain: "tempo.{{ traefik_domain }}"
+    answer: "pi1.{{ traefik_domain }}"
   # pi2 (inventory pi-cm5-2)
   - domain: "vaultwarden.{{ traefik_domain }}"
     answer: "pi2.{{ traefik_domain }}"

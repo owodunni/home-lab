@@ -6,9 +6,11 @@
 #       hosts (SMART drive health), cAdvisor on the [services] Docker fleet
 #       (per-container metrics), the Intel GPU exporter on [media] (valen's iGPU
 #       transcode load), blackbox_exporter (front-door probes), and
-#       Prometheus + Alertmanager + Loki + Grafana on the [monitoring] group
+#       Prometheus + Alertmanager + Loki + Tempo + Grafana on the [monitoring] group
 #       (pi-cm5-1). Loki (log store, Garage S3-backed) alerts on fatal log
-#       patterns via its ruler. Grafana is exposed at grafana.jardoole.xyz.
+#       patterns via its ruler. Tempo (trace store, Garage S3-backed) takes
+#       OTLP traces at tempo.jardoole.xyz. Grafana is exposed at
+#       grafana.jardoole.xyz.
 # Why:  Monitoring is a distinct concern from the services it watches and from
 #       security. A separate layer keeps observability independently runnable
 #       (make monitoring) and clearly ordered: it comes after the applications
@@ -46,6 +48,9 @@
 
 - name: Monitoring | Loki log store on the monitoring host
   ansible.builtin.import_playbook: loki.yml
+
+- name: Monitoring | Tempo trace store on the monitoring host
+  ansible.builtin.import_playbook: tempo.yml
 
 - name: Monitoring | Prometheus and Alertmanager on monitoring host
   ansible.builtin.import_playbook: prometheus.yml
