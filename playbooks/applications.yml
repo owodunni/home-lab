@@ -77,7 +77,8 @@
 - name: Deploy Immich photo/video management
   ansible.builtin.import_playbook: immich.yml
 
-# Kiwi visual search engine — only its Garage buckets/keys so far (app deploy
-# comes later). Needs Garage up (service-infra layer, already satisfied).
-- name: Deploy Kiwi (Garage buckets)
+# Kiwi visual search engine: Garage buckets/keys, indexer + Postgres on valen,
+# crawler + web on pi-cm5-4. Needs Garage, Docker and Traefik (layers below).
+# Builds its images on the controller from a local kiwi checkout (docs/kiwi.md).
+- name: Deploy Kiwi
   ansible.builtin.import_playbook: kiwi.yml

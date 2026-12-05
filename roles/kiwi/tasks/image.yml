@@ -1,0 +1,76 @@
+---
+# Build one kiwi image on the controller for this host's CPU, then load it
+# into this host's Docker. Skipped when the host already has the tag.
+#
+# Inputs (include vars):
+#   kiwi_image_project — kiwi project folder: indexer, crawler or web
+#   kiwi_image_name    — image name without tag (kiwi_<project>_image)
+#
+# The platform comes from the host's facts, so a one-line move to a host with
+# another CPU needs no edit. Building for another CPU than the controller's
+# needs QEMU emulation in the controller's Docker (Docker Desktop has it;
+# Linux: docker run --privileged --rm tonistiigi/binfmt --install all).
+
+- name: "Check if the host has the image {{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
+  community.docker.docker_image_info:
+    name: "{{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
+  register: kiwi_image_present
+
+- name: "Build, copy and load the image {{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
+  when: kiwi_image_present.images | length == 0 or kiwi_image_tag is search('-dirty$')
+  vars:
+    kiwi_image_platform: "linux/{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    kiwi_image_file: "{{ kiwi_image_name }}-{{ kiwi_image_tag }}-{{ kiwi_image_platform | replace('/', '-') }}.tar"
+  block:
+    - name: Create the image cache dir on the controller
+      ansible.builtin.file:
+        path: "{{ kiwi_image_cache_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: "Build the image on the controller for {{ kiwi_image_platform }}"
+      # buildx exports a `docker load`-able tarball. Its local build cache makes
+      # a rebuild of an unchanged layer fast. Two hosts with the same platform
+      # write the same file; the build is then a cache hit.
+      ansible.builtin.command:
+        argv:
+          - docker
+          - buildx
+          - build
+          - --platform
+          - "{{ kiwi_image_platform }}"
+          - --tag
+          - "{{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
+          - --output
+          - "type=docker,dest={{ kiwi_image_cache_dir }}/{{ kiwi_image_file }}"
+          - "{{ kiwi_src_dir }}/{{ kiwi_image_project }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    - name: Create the image upload dir on the host
+      ansible.builtin.file:
+        path: "{{ kiwi_dir }}/images"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: "Copy the image tarball to the host: {{ kiwi_image_file }}"
+      ansible.builtin.copy:
+        src: "{{ kiwi_image_cache_dir }}/{{ kiwi_image_file }}"
+        dest: "{{ kiwi_dir }}/images/{{ kiwi_image_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: "Load the image into Docker: {{ kiwi_image_name ~ ':' ~ kiwi_image_tag }}"
+      community.docker.docker_image_load:
+        path: "{{ kiwi_dir }}/images/{{ kiwi_image_file }}"
+
+    - name: Remove the image tarball from the host
+      ansible.builtin.file:
+        path: "{{ kiwi_dir }}/images/{{ kiwi_image_file }}"
+        state: absent

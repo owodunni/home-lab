@@ -1,12 +1,33 @@
 ---
-# Kiwi visual search engine. For now only provisions its Garage S3 buckets and
-# keys on valen; the crawler/indexer/web deploy play will be added here later.
+# Deploy Kiwi (visual search engine): Garage buckets/keys, then the indexer +
+# Postgres on [kiwi_indexer], the crawler on [kiwi_crawler] and the web on
+# [kiwi_web], each with its Traefik route(s).
 #
-# Vault vars required in group_vars/kiwi/vault.yml — generate + encrypt with:
-#   scripts/kiwi-vault-gen.sh | uv run ansible-vault encrypt --output group_vars/kiwi/vault.yml
-# which yields the pairs from:
-#   scripts/garage-keygen.sh vault_kiwi_inbox_s3
-#   scripts/garage-keygen.sh vault_kiwi_thumbs_s3
+# What: Runs kiwi's OWN compose files (indexer/, crawler/, web/) with a
+#       templated docker-compose.override.yml, like mailcow. The images are
+#       built on the controller from a local kiwi checkout (kiwi_src_dir) and
+#       loaded onto each host: no registry, no repo credentials on the hosts.
+# Why:  Kiwi V2 is deployable (kiwi docs/v2/deploy.md); this puts it on the
+#       lab's conventions: loopback + Traefik + forward-auth, restic backups,
+#       firewall, AdGuard, blackbox. See
+#       docs/superpowers/specs/2026-12-05-kiwi-deploy-design.md and docs/kiwi.md.
+# Resolves: Kiwi running on the platform with codified config and restorable
+#       Postgres backups.
+#
+# Prerequisites:
+#   - A clean kiwi checkout on the controller at kiwi_src_dir (default
+#     ~/Prog/kiwi, or KIWI_SRC=...) and Docker with buildx there. The commit
+#     checked out is the commit deployed.
+#   - Docker (service-infra) and Traefik (ingress) on every Kiwi host — the
+#     Kiwi hosts are in [services] and [ingress].
+#   - Garage on [garage] (service-infra).
+#   - Authentik proxy providers for the three forward-auth names (docs/kiwi.md).
+#
+# Vault vars required in group_vars/kiwi/vault.yml: see
+# scripts/kiwi-vault-gen.sh (prints every generated one) and docs/kiwi.md.
+#
+# Order: indexer first. The crawler and the web are its clients, and the
+# indexer play creates the crawler's database.
 
 - name: Provision Kiwi buckets and keys on Garage
   # Runs on the Garage host because the `garage` CLI lives there. Vars come from
@@ -15,13 +36,9 @@
   become: true
   vars:
     _kiwi_host: "{{ groups['kiwi'][0] }}"
-    _garage_resources:
-      - bucket: "{{ hostvars[_kiwi_host]['kiwi_inbox_s3_bucket'] }}"
-        access_key: "{{ hostvars[_kiwi_host]['vault_kiwi_inbox_s3_access_key'] }}"
-        secret_key: "{{ hostvars[_kiwi_host]['vault_kiwi_inbox_s3_secret_key'] }}"
-      - bucket: "{{ hostvars[_kiwi_host]['kiwi_thumbs_s3_bucket'] }}"
-        access_key: "{{ hostvars[_kiwi_host]['vault_kiwi_thumbs_s3_access_key'] }}"
-        secret_key: "{{ hostvars[_kiwi_host]['vault_kiwi_thumbs_s3_secret_key'] }}"
+    _keys: "{{ hostvars[_kiwi_host]['kiwi_garage_keys'] }}"
+    _grants: "{{ hostvars[_kiwi_host]['kiwi_garage_grants'] }}"
+    _buckets: "{{ _grants | map(attribute='bucket') | unique | list }}"
   tasks:
     - name: List existing Garage buckets
       ansible.builtin.command:
@@ -30,12 +47,10 @@
       changed_when: false
 
     - name: Create Kiwi buckets
-      when: item.bucket not in garage_bucket_list.stdout
+      when: item not in garage_bucket_list.stdout
       ansible.builtin.command:
-        cmd: garage bucket create {{ item.bucket }}
-      loop: "{{ _garage_resources }}"
-      loop_control:
-        label: "{{ item.bucket }}"
+        cmd: garage bucket create {{ item }}
+      loop: "{{ _buckets }}"
       changed_when: true
 
     - name: List existing Garage API keys
@@ -45,39 +60,122 @@
       changed_when: false
 
     - name: Import the vaulted Kiwi API keys
-      when: item.bucket not in garage_key_list.stdout
+      # Matched on the access key ID, not the name: one name can be a
+      # substring of another (kiwi-inbox / a future kiwi-inbox-x).
+      when: item.access_key not in garage_key_list.stdout
       ansible.builtin.command:
         cmd: >
           garage key import --yes
-          -n {{ item.bucket }}
+          -n {{ item.name }}
           {{ item.access_key }}
           {{ item.secret_key }}
-      loop: "{{ _garage_resources }}"
+      loop: "{{ _keys }}"
       loop_control:
-        label: "{{ item.bucket }}"
-      no_log: true  # secret key is on the command line
+        label: "{{ item.name }}"
+      no_log: true # secret key is on the command line
       changed_when: true
 
     - name: Read current grants on each Kiwi bucket
       ansible.builtin.command:
-        cmd: garage bucket info {{ item.bucket }}
-      loop: "{{ _garage_resources }}"
-      loop_control:
-        label: "{{ item.bucket }}"
+        cmd: garage bucket info {{ item }}
+      loop: "{{ _buckets }}"
       register: garage_bucket_info
       changed_when: false
 
-    - name: Grant each key read/write on its bucket
+    - name: Grant each key its rights on each bucket
       # Keyed off actual grant state, not key existence, so an interrupted run
       # self-heals (see the same task in authentik.yml for the incident).
-      when: item.item.access_key not in item.stdout
+      # Additive: to take a right away, run `garage bucket deny` by hand.
+      when: >-
+        _access_key not in
+        (garage_bucket_info.results | selectattr('item', 'equalto', item.bucket) | first).stdout
+      vars:
+        _access_key: "{{ (_keys | selectattr('name', 'equalto', item.key) | first).access_key }}"
       ansible.builtin.command:
         cmd: >
-          garage bucket allow
-          {{ item.item.bucket }}
-          --read --write
-          --key {{ item.item.access_key }}
-      loop: "{{ garage_bucket_info.results }}"
+          garage bucket allow {{ item.bucket }}
+          {{ item.flags }}
+          --key {{ _access_key }}
+      loop: "{{ _grants }}"
       loop_control:
-        label: "{{ item.item.bucket }}"
+        label: "{{ item.key }} {{ item.flags }} {{ item.bucket }}"
+      no_log: true # access key ID on the command line
       changed_when: true
+
+- name: Deploy the Kiwi indexer and Postgres
+  hosts: kiwi_indexer
+  become: true
+  tasks:
+    - name: Deploy the indexer stack
+      ansible.builtin.include_role:
+        name: kiwi
+        tasks_from: indexer
+
+    - name: Deploy the Traefik forward-auth middleware
+      # Same file the media stack deploys on valen; deploying it here too keeps
+      # Kiwi working if it moves to a host without the media stack.
+      ansible.builtin.template:
+        src: templates/traefik-forward-auth.yml.j2
+        dest: /etc/traefik/conf.d/forward-auth.yml
+        owner: traefik
+        group: traefik
+        mode: "0640"
+
+    - name: Deploy Traefik routes for the indexer API and UI
+      ansible.builtin.template:
+        src: "templates/traefik-{{ item }}.yml.j2"
+        dest: "/etc/traefik/conf.d/{{ item }}.yml"
+        owner: traefik
+        group: traefik
+        mode: "0640"
+      loop: [kiwi-api, kiwi-indexer]
+
+- name: Deploy the Kiwi crawler
+  hosts: kiwi_crawler
+  become: true
+  tasks:
+    - name: Deploy the crawler stack
+      ansible.builtin.include_role:
+        name: kiwi
+        tasks_from: crawler
+
+    - name: Deploy the Traefik forward-auth middleware
+      ansible.builtin.template:
+        src: templates/traefik-forward-auth.yml.j2
+        dest: /etc/traefik/conf.d/forward-auth.yml
+        owner: traefik
+        group: traefik
+        mode: "0640"
+
+    - name: Deploy the Traefik route for the crawler UI
+      ansible.builtin.template:
+        src: templates/traefik-kiwi-crawler.yml.j2
+        dest: /etc/traefik/conf.d/kiwi-crawler.yml
+        owner: traefik
+        group: traefik
+        mode: "0640"
+
+- name: Deploy the Kiwi web
+  hosts: kiwi_web
+  become: true
+  tasks:
+    - name: Deploy the web stack
+      ansible.builtin.include_role:
+        name: kiwi
+        tasks_from: web
+
+    - name: Deploy the Traefik forward-auth middleware
+      ansible.builtin.template:
+        src: templates/traefik-forward-auth.yml.j2
+        dest: /etc/traefik/conf.d/forward-auth.yml
+        owner: traefik
+        group: traefik
+        mode: "0640"
+
+    - name: Deploy the Traefik route for the web
+      ansible.builtin.template:
+        src: templates/traefik-kiwi.yml.j2
+        dest: /etc/traefik/conf.d/kiwi.yml
+        owner: traefik
+        group: traefik
+        mode: "0640"

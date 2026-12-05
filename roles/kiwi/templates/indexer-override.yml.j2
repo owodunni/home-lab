@@ -1,0 +1,129 @@
+# Kiwi indexer compose override — managed by Ansible (roles/kiwi), do not edit.
+# Merged by `docker compose` with kiwi's own docker-compose.yml (copied from
+# the controller's kiwi checkout), like mailcow's override. Adds what kiwi
+# treats as external: Postgres (`db`) and the backup sidecars.
+#
+# `!reset` / `!override` need docker compose >= 2.24.4:
+#   build: !reset null       - run the image loaded by Ansible; never build here
+#                              (the host has no kiwi source).
+#   extra_hosts: !override   - replace kiwi's literal valen IP with the
+#                              inventory's (a plain override would append).
+
+# Project name: names the containers (kiwi-indexer-<service>-1) and the network.
+# Also what `docker compose` in this dir uses, e.g. the backup tooling.
+name: kiwi-indexer
+
+{# Bounded json-file logs on every container (same as the lab's other stacks). #}
+{% set logging = 'logging: {driver: json-file, options: {max-size: "20m", max-file: "3"}}' %}
+services:
+{% for name in ['migrate', 'api', 'ui', 'worker-cpu'] %}
+  {{ name }}:
+    image: "{{ kiwi_indexer_image }}:{{ kiwi_image_tag }}"
+    build: !reset null
+    pull_policy: never
+    # Garage through valen's Traefik on the LAN. AdGuard resolves this too, but
+    # the pin also holds when the host's DNS is down.
+    extra_hosts: !override
+      - "{{ kiwi_s3_hostname }}:{{ kiwi_indexer_ip }}"
+    {{ logging }}
+{% if name == 'migrate' %}
+    depends_on:
+      db:
+        condition: service_healthy
+{% endif %}
+{% endfor %}
+
+  db:
+    image: "{{ kiwi_postgres_image }}"
+    restart: unless-stopped
+    env_file: [sidecar-db.env]
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - shared_buffers={{ kiwi_postgres_shared_buffers }}
+      - -c
+      - work_mem={{ kiwi_postgres_work_mem }}
+      - -c
+      - maintenance_work_mem={{ kiwi_postgres_maintenance_work_mem }}
+      - -c
+      - max_connections={{ kiwi_postgres_max_connections }}
+    volumes:
+      - "{{ kiwi_postgres_data_dir }}:/var/lib/postgresql"
+      - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    # LAN-published for the crawler host and the GPU worker PC. Gated by
+    # firewall_rules_kiwi_indexer (DOCKER-USER) and pg_hba.conf.
+    ports:
+      - "{{ kiwi_postgres_port }}:5432"
+    mem_limit: "{{ kiwi_postgres_mem_limit }}"
+    # Parallel query workers use /dev/shm; Docker's 64 MB default is too small.
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 10s
+      start_period: 30s
+      retries: 5
+    {{ logging }}
+
+  # DB backup, half 1 of 2: one pg_dump loop per database, into the shared
+  # db-dump volume (atomic temp-then-rename, so restic never reads a half
+  # dump). Same image as `db`, so pg_dump/pg_restore match the server. Each
+  # runs as its database's owner and is the pg_restore client for restores
+  # (backups manifest: pg_restore_service).
+{% for db in [kiwi_crawler_db, kiwi_indexer_db] %}
+  pg-dump-{{ db }}:
+    image: "{{ kiwi_postgres_image }}"
+    restart: unless-stopped
+    env_file: [sidecar-pg-dump-{{ db }}.env]
+    volumes:
+      - db-dump:/dump
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          pg_dump -Fc --exclude-extension=vector -f /dump/{{ db }}.dump.tmp \
+            && mv -f /dump/{{ db }}.dump.tmp /dump/{{ db }}.dump \
+            && echo "pg-dump: wrote /dump/{{ db }}.dump at $$(date -Is)"
+          sleep {{ kiwi_db_dump_interval_seconds }}
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    {{ logging }}
+{% endfor %}
+
+  # DB backup, half 2 of 2: restic snapshot of both dumps -> Garage on valen
+  # (local; mirrored offsite to beelink by the backup layer).
+  db-backup:
+    image: "{{ kiwi_backup_image }}"
+    restart: unless-stopped
+    env_file: [sidecar-db-backup.env]
+    environment:
+      RESTIC_REPOSITORY: "s3:{{ kiwi_s3_endpoint }}/{{ kiwi_backup_s3_bucket }}/restic"
+      AWS_DEFAULT_REGION: "{{ kiwi_s3_region }}"
+      RESTIC_TAG: kiwi-db
+      BACKUP_CRON: "{{ kiwi_db_backup_schedule }}"
+      RESTIC_FORGET_ARGS: "{{ kiwi_db_backup_retention_args }}"
+    extra_hosts:
+      - "{{ kiwi_s3_hostname }}:{{ kiwi_indexer_ip }}"
+    volumes:
+      - db-dump:/data:ro
+    depends_on:
+      - pg-dump-{{ kiwi_crawler_db }}
+      - pg-dump-{{ kiwi_indexer_db }}
+    {{ logging }}
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed, so pg_hba.conf can name the containers' source subnet.
+        - subnet: "{{ kiwi_docker_subnet }}"
+
+volumes:
+  # Shared by the pg-dump sidecars (write) and db-backup (read).
+  db-dump:

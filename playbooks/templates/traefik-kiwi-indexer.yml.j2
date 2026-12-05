@@ -1,0 +1,21 @@
+# Traefik dynamic config for Kiwi indexer UI — managed by Ansible, do not edit.
+#
+# Wildcard cert via certResolver (traefik-wildcard-tls.yml.j2). Traefik is
+# co-located with the service, so the upstream is loopback. Gated by the
+# shared Authentik forward-auth middleware: the indexer UI has no auth.
+
+http:
+  routers:
+    kiwi-indexer:
+      rule: "Host(`{{ kiwi_indexer_ui_hostname }}`)"
+      service: kiwi-indexer
+      middlewares:
+        - authentik-forward-auth@file
+      tls:
+        certResolver: letsencrypt
+
+  services:
+    kiwi-indexer:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:{{ kiwi_indexer_ui_port }}"

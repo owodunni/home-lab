@@ -98,3 +98,12 @@
     backup_freshness_service: mailcow
   roles:
     - role: backup_freshness
+
+- name: Backup freshness exporter | kiwi_indexer
+  hosts: kiwi_indexer
+  become: true
+  gather_facts: false
+  vars:
+    backup_freshness_service: kiwi_indexer
+  roles:
+    - role: backup_freshness

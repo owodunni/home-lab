@@ -1,0 +1,128 @@
+---
+# Kiwi indexer host: indexer (migrate, api, ui, worker-cpu) + Postgres with
+# pgvector + Postgres backups. Shared Kiwi config: group_vars/kiwi/main.yml.
+#
+# Postgres is NOT in kiwi's compose file (it treats the database as external).
+# roles/kiwi adds it in docker-compose.override.yml, as service `db` (kiwi's
+# own `postgres` service is a dev-only profile; a different name keeps the two
+# apart).
+
+# ============================================================================
+# Postgres
+# ============================================================================
+# pg18 + pgvector: the versions kiwi's CI tests against (indexer.yml workflow).
+# Tags: https://hub.docker.com/r/pgvector/pgvector/tags
+kiwi_postgres_image: "pgvector/pgvector:0.8.1-pg18"
+
+# Data on valen's NVMe, never the MergerFS pool / NFS (kiwi design: no
+# database on network or shared storage). Mounted at /var/lib/postgresql:
+# pg18 images keep PGDATA in a versioned subdir under it.
+kiwi_postgres_data_dir: "{{ kiwi_dir }}/postgres"
+
+# WHAT: memory limits and tuning from kiwi docs/v2/README.md §5.
+# WHY: valen is shared with the media stack, Immich and mailcow; a hard limit
+#   keeps a Kiwi backfill from pushing them into the OOM killer.
+# OPEN: the §5 budget was written before Immich and mailcow moved to valen.
+#   Measure valen's free RAM (Grafana/cadvisor) before the first backfill and
+#   lower these if needed (design spec issue 2).
+kiwi_postgres_mem_limit: "4g"
+kiwi_postgres_shared_buffers: "1536MB"
+kiwi_postgres_work_mem: "32MB"
+kiwi_postgres_max_connections: 40
+# Bounds index builds (HNSW). valen froze under an I/O storm on 2026-07-20;
+# a smaller value makes the build slower, not heavier.
+kiwi_postgres_maintenance_work_mem: "512MB"
+
+# Fixed subnet for the indexer compose network, so pg_hba.conf can name it.
+# Clear of every network on valen (see mailcow_docker_ipv4_network in
+# group_vars/mailcow/main.yml for the list as of 2026-07-25: 172.18-172.24,
+# 172.28, 172.30).
+kiwi_docker_subnet: "172.31.0.0/24"
+
+# Who may connect to Postgres from outside the Docker network, per role.
+# The crawler host's IP comes from its facts (roles/kiwi gathers them).
+kiwi_crawler_db_cidrs: >-
+  {{ groups['kiwi_crawler']
+     | map('extract', hostvars, ['ansible_default_ipv4', 'address'])
+     | map('regex_replace', '$', '/32') | list }}
+# The GPU worker runs on the developer PC, which is not in the inventory.
+# OPEN: narrow to the PC's IP once it has a DHCP reservation (design spec
+# issue 9). Until then: the personal-device VLAN.
+kiwi_gpu_db_cidrs:
+  - "{{ firewall_source_aliases.home_vlan }}"
+
+# ============================================================================
+# Host firewall
+# ============================================================================
+# What: allow Postgres (Docker-published, so scope: docker) from the LAN and
+#   the personal VLAN.
+# Why: the crawler (pi-cm5-4, homelab LAN) and the GPU worker (developer PC,
+#   personal VLAN) connect to it directly. Traefik cannot proxy Postgres.
+# Resolves: Docker-published 5432 otherwise blocked by the DOCKER-USER default
+#   drop. pg_hba.conf narrows each role to its own source and database.
+firewall_rules_kiwi_indexer:
+  - name: kiwi-postgres
+    port: 5432
+    proto: tcp
+    from: [homelab_subnet, home_vlan]
+    scope: docker
+    comment: "Kiwi Postgres - crawler host + GPU worker PC, narrowed by pg_hba"
+
+# ============================================================================
+# Indexer runtime
+# ============================================================================
+# The one user (votes, hides and duels belong to it) and the search ranker.
+# kiwi indexer/.env.example.
+kiwi_user: "me"
+kiwi_ranker: "best-v1"
+
+# ============================================================================
+# Backups — pg_dump -> restic -> Garage (local on valen, mirrored offsite)
+# ============================================================================
+# WHAT: two pg-dump sidecars (one per database) write custom-format dumps to a
+#   shared volume; one restic sidecar snapshots both to kiwi-postgres-backup.
+# WHY: the lab's standard engine (see vaultwarden/authentik) instead of the
+#   kiwi guide's own nightly job (§6.5): same verify/drill/restore commands,
+#   offsite copy and freshness alert as every other service. Votes, feeds and
+#   days of GPU output in `indexer` cannot be made again.
+# Dumps run as each database's owner role, so `pg_restore --no-owner` gives
+# the objects back to that owner. --exclude-extension=vector (pg_dump 17+):
+#   only a superuser may drop/create the extension; roles/kiwi creates it, so
+#   the dump must not carry it.
+kiwi_db_dump_interval_seconds: 86400
+kiwi_db_backup_schedule: "30 3 * * *"
+kiwi_db_backup_retention_args: "--keep-daily 7 --keep-weekly 4 --keep-monthly 4 --keep-yearly 1 --prune"
+kiwi_backup_image: "ghcr.io/lobaro/restic-backup-docker:v1.4.2"
+
+# ----------------------------------------------------------------------------
+# Backup manifest — consumed by the generic verify/restore tooling. See
+# CLAUDE.md -> "Backups: 3-2-1, verify & restore". Use SERVICE=kiwi_indexer.
+# ----------------------------------------------------------------------------
+backup_compose_dir: "{{ kiwi_dir }}/indexer"
+
+# Stopped during a restore. The crawler on [kiwi_crawler] also writes to its
+# database: stop it by hand first (docs/kiwi.md "Restore").
+backup_consumer_services:
+  - api
+  - ui
+  - worker-cpu
+
+backups:
+  - name: indexer
+    type: postgres
+    compose_dir: "{{ kiwi_dir }}/indexer"
+    compose_service: db-backup
+    pg_restore_service: pg-dump-indexer
+    bucket: "{{ kiwi_backup_s3_bucket }}"
+    schedule: "{{ kiwi_db_backup_schedule }}"
+    dump_file: indexer.dump
+    max_age_hours: 30
+  - name: crawler
+    type: postgres
+    compose_dir: "{{ kiwi_dir }}/indexer"
+    compose_service: db-backup
+    pg_restore_service: pg-dump-crawler
+    bucket: "{{ kiwi_backup_s3_bucket }}"
+    schedule: "{{ kiwi_db_backup_schedule }}"
+    dump_file: crawler.dump
+    max_age_hours: 30

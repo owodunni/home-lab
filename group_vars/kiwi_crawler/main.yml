@@ -1,0 +1,30 @@
+---
+# Kiwi crawler host: migrate, app (crawler UI), crawl (behind gluetun VPN),
+# gluetun. Stateless: its data is in the `crawler` database on the indexer
+# host. Shared Kiwi config: group_vars/kiwi/main.yml.
+
+# ============================================================================
+# VPN (gluetun -> ProtonVPN WireGuard). Only the `crawl` container uses it.
+# ============================================================================
+# Same pinned gluetun as qBittorrent (group_vars/qbittorrent), instead of the
+# floating `qmcgaw/gluetun:v3` in kiwi's compose file, so an upgrade is a
+# deliberate bump. Tags: https://github.com/qdm12/gluetun/releases
+kiwi_gluetun_image: "ghcr.io/qdm12/gluetun:v3.41.1"
+
+# One ProtonVPN WireGuard config (account.proton.me -> VPN -> WireGuard). Use
+# a server the crawled site does not block (403); SE#402 works (kiwi
+# crawler/.env.example, 2026-11-22). A separate config from qBittorrent's, so
+# each gluetun has its own key. Private key: vault_kiwi_wireguard_private_key.
+kiwi_wireguard_public_key: "IjsYenMdJFqbaNdVDx9t9NROTkA4EHBpXVejC36E1Wk="
+kiwi_wireguard_endpoint_ip: "62.93.166.122"
+kiwi_wireguard_endpoint_port: 51820
+
+# WHAT: names the crawl container must reach on the LAN, pinned to the indexer
+#   host, and let past gluetun's firewall and DNS rebinding protection.
+# WHY: inside the VPN, DNS is Proton's: it returns the public Cloudflare
+#   records, which cannot reach the LAN (HTTP 522). kiwi's compose file has
+#   these as literals for valen; roles/kiwi overrides them from the inventory.
+# RESOLVES: crawl failing to upload to Garage or push to the indexer API.
+kiwi_crawl_lan_hostnames:
+  - "{{ kiwi_s3_hostname }}"
+  - "{{ kiwi_api_hostname }}"

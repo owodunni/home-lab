@@ -1,0 +1,23 @@
+# Kiwi Postgres pg_hba.conf — managed by Ansible (roles/kiwi), do not edit.
+# Each role may reach only its own database, and only from its own source.
+# Sources outside the Docker network are also gated by the host firewall
+# (firewall_rules_kiwi_indexer). Docker's DNAT keeps the client's LAN IP.
+#
+# TYPE  DATABASE  USER  ADDRESS  METHOD
+
+# Inside the container: the image's healthcheck and the Ansible SQL task.
+local   all       postgres                trust
+
+# Indexer containers and the pg-dump sidecars (Docker network).
+host    {{ kiwi_indexer_db }}  {{ kiwi_indexer_db_user }}  {{ kiwi_docker_subnet }}  scram-sha-256
+host    {{ kiwi_crawler_db }}  {{ kiwi_crawler_db_user }}  {{ kiwi_docker_subnet }}  scram-sha-256
+
+# Crawler host(s).
+{% for cidr in kiwi_crawler_db_cidrs %}
+host    {{ kiwi_crawler_db }}  {{ kiwi_crawler_db_user }}  {{ cidr }}  scram-sha-256
+{% endfor %}
+
+# GPU worker (developer PC, not in the inventory).
+{% for cidr in kiwi_gpu_db_cidrs %}
+host    {{ kiwi_indexer_db }}  {{ kiwi_indexer_gpu_db_user }}  {{ cidr }}  scram-sha-256
+{% endfor %}

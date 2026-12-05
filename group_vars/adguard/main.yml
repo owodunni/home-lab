@@ -99,6 +99,10 @@ adguard_rewrites:
     answer: "valen.{{ traefik_domain }}"
   - domain: "immich.{{ traefik_domain }}"
     answer: "valen.{{ traefik_domain }}"
+  - domain: "kiwi-api.{{ traefik_domain }}"
+    answer: "valen.{{ traefik_domain }}"
+  - domain: "kiwi-indexer.{{ traefik_domain }}"
+    answer: "valen.{{ traefik_domain }}"
   # mail: LAN/VPN clients must reach the web UI (Traefik) AND IMAP/submission
   # (465/587/993, firewall-gated to LAN+WireGuard) directly on valen — without
   # this rewrite they'd resolve the PUBLIC A record, where only 25/tcp is
@@ -129,6 +133,11 @@ adguard_rewrites:
   # pi2 (inventory pi-cm5-2)
   - domain: "vaultwarden.{{ traefik_domain }}"
     answer: "pi2.{{ traefik_domain }}"
+  # pi4 (inventory pi-cm5-4) — needs the router's pi4 A-record.
+  - domain: "kiwi.{{ traefik_domain }}"
+    answer: "pi4.{{ traefik_domain }}"
+  - domain: "kiwi-crawler.{{ traefik_domain }}"
+    answer: "pi4.{{ traefik_domain }}"
 
 # === Filtering categories ==================================================
 # Ads/trackers: AdGuard's default DNS filter blocklist (id 1). Add more URLs to
