@@ -80,6 +80,9 @@ adguard_host_fqdns:
   - "valen.{{ traefik_domain }}"
   - "pi1.{{ traefik_domain }}" # inventory pi-cm5-1 (monitoring + Authentik)
   - "pi2.{{ traefik_domain }}" # inventory pi-cm5-2 (Vaultwarden)
+  # inventory pi-cm5-4 (Kiwi web + crawler). Without this, the kiwi/kiwi-crawler
+  # CNAME chase went to public DoH and LAN clients got Cloudflare's IPs.
+  - "pi4.{{ traefik_domain }}"
 
 adguard_rewrites:
   # valen

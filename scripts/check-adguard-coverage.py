@@ -21,6 +21,11 @@ still need LAN resolution such as mail's autoconfig/autodiscover endpoints), so
 "extra" rewrites are not flagged. A typo'd rewrite domain still trips the check —
 it shows up as the real name being missing.
 
+Second check: every rewrite `answer:` must be listed in `adguard_host_fqdns`.
+Only those host names are forwarded to the router; any other CNAME target is
+chased via public DoH and lands on the PUBLIC address. This is how kiwi.jardoole.xyz
+(-> pi4) slipped through even though its rewrite existed.
+
 Run as a pre-commit hook (and via `make precommit`); exits non-zero on a mismatch.
 """
 from __future__ import annotations
@@ -59,17 +64,36 @@ def rewrite_domains() -> set[str]:
     return {r["domain"] for r in rewrites if isinstance(r, dict) and r.get("domain")}
 
 
+def unrouted_rewrite_targets() -> set[str]:
+    """Rewrite answers AdGuard would chase via public DoH instead of the router."""
+    data = yaml.safe_load(ADGUARD_FILE.read_text()) or {}
+    rewrites = data.get("adguard_rewrites") or []
+    routed = set(data.get("adguard_host_fqdns") or [])
+    answers = {r["answer"] for r in rewrites if isinstance(r, dict) and r.get("answer")}
+    return answers - routed
+
+
 def main() -> int:
     missing = probed_service_domains() - rewrite_domains()
+    unrouted = unrouted_rewrite_targets()
 
-    if missing:
+    if missing or unrouted:
         print("AdGuard coverage check FAILED:\n")
+    if missing:
         print(
             "Probed Traefik services with no adguard_rewrites entry in\n"
             "group_vars/adguard/main.yml (add `- domain: \"<name>.{{ traefik_domain }}\"`\n"
             "with the host FQDN as `answer:`, then redeploy `make app service=adguard`):\n"
             + "\n".join(f"  - {d}" for d in sorted(missing))
         )
+    if unrouted:
+        print(
+            "adguard_rewrites answers missing from adguard_host_fqdns (AdGuard would\n"
+            "resolve them via public DoH -> public IP; add them to adguard_host_fqdns\n"
+            "in group_vars/adguard/main.yml, then redeploy `make app service=adguard`):\n"
+            + "\n".join(f"  - {d}" for d in sorted(unrouted))
+        )
+    if missing or unrouted:
         return 1
 
     print(f"AdGuard coverage OK: {len(probed_service_domains())} probed services all have a rewrite.")
