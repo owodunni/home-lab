@@ -1,0 +1,21 @@
+# Traefik dynamic config for Kiwi crawler UI — managed by Ansible, do not edit.
+#
+# Wildcard cert via certResolver (traefik-wildcard-tls.yml.j2). Traefik is
+# co-located with the service, so the upstream is loopback. Gated by the
+# shared Authentik forward-auth middleware (instead of kiwi's optional basic auth).
+
+http:
+  routers:
+    kiwi-crawler:
+      rule: "Host(`{{ kiwi_crawler_ui_hostname }}`)"
+      service: kiwi-crawler
+      middlewares:
+        - authentik-forward-auth@file
+      tls:
+        certResolver: letsencrypt
+
+  services:
+    kiwi-crawler:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:{{ kiwi_crawler_ui_port }}"

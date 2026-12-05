@@ -72,3 +72,4 @@ backup_mirror_buckets:
   - mailcow-volumes-backup
   - immich-postgres-backup
   - immich-data-backup
+  - kiwi-postgres-backup

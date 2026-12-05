@@ -62,6 +62,8 @@ directly), and the rule's purpose.
 | Port | Proto | Scope | Allowed sources | Purpose |
 |---|---|---|---|---|
 | 22 | tcp | host | homelab_subnet (192.168.1.0/24), home_vlan (192.168.10.0/24), vpn_subnet (192.168.2.0/24) | Admin + Ansible control access (key-only auth) |
+| 80 | tcp | host | homelab_subnet (192.168.1.0/24), home_vlan (192.168.10.0/24), vpn_subnet (192.168.2.0/24), barn_lan (192.168.1.0/24) | ACME HTTP-01 challenge + HTTP->HTTPS redirect only |
+| 443 | tcp | host | homelab_subnet (192.168.1.0/24), home_vlan (192.168.10.0/24), vpn_subnet (192.168.2.0/24), barn_lan (192.168.1.0/24), docker_bridges (172.16.0.0/12) | Every service front door (LAN, VLAN-10, VPN, barn) + local container hairpin to co-located services e.g. Garage S3 backups |
 | 9100 | tcp | host | monitoring_host (192.168.1.19) | Prometheus host metrics scrape (pi-cm5-1 only) |
 | 9101 | tcp | docker* | monitoring_host (192.168.1.19) | Per-container metrics scrape (Docker-published port, bypasses ufw INPUT) |
 
@@ -77,6 +79,7 @@ directly), and the rule's purpose.
 | 587 | tcp | docker* | homelab_subnet (192.168.1.0/24), vpn_subnet (192.168.2.0/24) | SMTP submission (STARTTLS) - LAN + WireGuard only |
 | 993 | tcp | docker* | homelab_subnet (192.168.1.0/24), vpn_subnet (192.168.2.0/24) | IMAPS mail-client access - LAN + WireGuard only |
 | 2049 | tcp | host | homelab_subnet (192.168.1.0/24) | NFSv4 data path - the only port an NFSv4 client needs |
+| 5432 | tcp | docker* | homelab_subnet (192.168.1.0/24), home_vlan (192.168.10.0/24) | Kiwi Postgres - crawler host + GPU worker PC, narrowed by pg_hba |
 | 9100 | tcp | host | monitoring_host (192.168.1.19) | Prometheus host metrics scrape (pi-cm5-1 only) |
 | 9101 | tcp | docker* | monitoring_host (192.168.1.19) | Per-container metrics scrape (Docker-published port, bypasses ufw INPUT) |
 | 9102 | tcp | docker* | monitoring_host (192.168.1.19) | iGPU transcode-load metrics scrape (Docker-published port, bypasses ufw INPUT) |

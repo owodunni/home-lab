@@ -1,0 +1,53 @@
+---
+# Kiwi web (search UI) on [kiwi_web]. Runs kiwi's own web/docker-compose.yml
+# with a templated override (image tag). It calls the indexer API over HTTPS.
+
+- name: Resolve the kiwi image tag
+  ansible.builtin.include_tasks: source.yml
+
+- name: Create the web project directory
+  ansible.builtin.file:
+    path: "{{ kiwi_dir }}/web"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Copy kiwi's web compose file from the controller checkout
+  ansible.builtin.copy:
+    src: "{{ kiwi_src_dir }}/web/docker-compose.yml"
+    dest: "{{ kiwi_dir }}/web/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Template the web .env
+  # Mode 0600: the web's API token.
+  ansible.builtin.template:
+    src: web.env.j2
+    dest: "{{ kiwi_dir }}/web/.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Template the web compose override
+  ansible.builtin.template:
+    src: web-override.yml.j2
+    dest: "{{ kiwi_dir }}/web/docker-compose.override.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load the web image
+  ansible.builtin.include_tasks: image.yml
+  vars:
+    kiwi_image_project: web
+    kiwi_image_name: "{{ kiwi_web_image }}"
+
+- name: Start the web stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ kiwi_dir }}/web"
+    state: present
+    remove_orphans: true
+    wait: true
+    wait_timeout: 300

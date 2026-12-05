@@ -1,0 +1,56 @@
+---
+# Kiwi crawler on [kiwi_crawler]. Runs kiwi's own crawler/docker-compose.yml
+# with a templated override (image tag, pinned gluetun, LAN pins from the
+# inventory). See group_vars/kiwi_crawler/main.yml.
+
+- name: Resolve the kiwi image tag
+  ansible.builtin.include_tasks: source.yml
+
+- name: Create the crawler project directory
+  ansible.builtin.file:
+    path: "{{ kiwi_dir }}/crawler"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Copy kiwi's crawler compose file from the controller checkout
+  ansible.builtin.copy:
+    src: "{{ kiwi_src_dir }}/crawler/docker-compose.yml"
+    dest: "{{ kiwi_dir }}/crawler/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Template the crawler .env
+  # Mode 0600: database password, S3 key, API token, VPN private key.
+  ansible.builtin.template:
+    src: crawler.env.j2
+    dest: "{{ kiwi_dir }}/crawler/.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Template the crawler compose override
+  ansible.builtin.template:
+    src: crawler-override.yml.j2
+    dest: "{{ kiwi_dir }}/crawler/docker-compose.override.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load the crawler image
+  ansible.builtin.include_tasks: image.yml
+  vars:
+    kiwi_image_project: crawler
+    kiwi_image_name: "{{ kiwi_crawler_image }}"
+
+- name: Start the crawler stack
+  # migrate runs first (depends_on in kiwi's compose file). The indexer play
+  # runs before this one, so the API the crawler pushes to is already up.
+  community.docker.docker_compose_v2:
+    project_src: "{{ kiwi_dir }}/crawler"
+    state: present
+    remove_orphans: true
+    wait: true
+    wait_timeout: 300

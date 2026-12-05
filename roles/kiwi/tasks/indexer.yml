@@ -1,0 +1,142 @@
+---
+# Kiwi indexer + Postgres on [kiwi_indexer]. Runs kiwi's own
+# indexer/docker-compose.yml with a templated override (Postgres, backups,
+# image tag). See group_vars/kiwi_indexer/main.yml.
+
+- name: Resolve the kiwi image tag
+  ansible.builtin.include_tasks: source.yml
+
+- name: Gather the crawler hosts' network facts (pg_hba.conf names their IPs)
+  ansible.builtin.setup:
+    gather_subset: [network]
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  loop: "{{ groups['kiwi_crawler'] }}"
+
+- name: Create the indexer project directory
+  ansible.builtin.file:
+    path: "{{ kiwi_dir }}/indexer"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Create the Postgres data directory (NVMe, never the pool)
+  # uid/gid 999 = `postgres` in the Debian-based postgres image. Declaring the
+  # owner Postgres expects keeps re-runs from locking it out of its data dir
+  # (the Immich incident, roles/immich/tasks/main.yml).
+  ansible.builtin.file:
+    path: "{{ kiwi_postgres_data_dir }}"
+    state: directory
+    owner: "999"
+    group: "999"
+    mode: "0700"
+
+- name: Copy kiwi's indexer compose file from the controller checkout
+  ansible.builtin.copy:
+    src: "{{ kiwi_src_dir }}/indexer/docker-compose.yml"
+    dest: "{{ kiwi_dir }}/indexer/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Template the indexer .env
+  # Mode 0600: database passwords, S3 keys and API tokens.
+  ansible.builtin.template:
+    src: indexer.env.j2
+    dest: "{{ kiwi_dir }}/indexer/.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Template the sidecar env files
+  # Separate from .env, which every kiwi container receives whole: the
+  # superuser and restic passwords reach only the containers that need them.
+  ansible.builtin.template:
+    src: sidecar.env.j2
+    dest: "{{ kiwi_dir }}/indexer/sidecar-{{ kiwi_sidecar_env.name }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - name: db
+      vars:
+        POSTGRES_PASSWORD: "{{ vault_kiwi_postgres_password }}"
+    - name: pg-dump-crawler
+      vars:
+        PGHOST: db
+        PGDATABASE: "{{ kiwi_crawler_db }}"
+        PGUSER: "{{ kiwi_crawler_db_user }}"
+        PGPASSWORD: "{{ vault_kiwi_crawler_db_password }}"
+    - name: pg-dump-indexer
+      vars:
+        PGHOST: db
+        PGDATABASE: "{{ kiwi_indexer_db }}"
+        PGUSER: "{{ kiwi_indexer_db_user }}"
+        PGPASSWORD: "{{ vault_kiwi_indexer_db_password }}"
+    - name: db-backup
+      vars:
+        RESTIC_PASSWORD: "{{ vault_kiwi_restic_password }}"
+        AWS_ACCESS_KEY_ID: "{{ vault_kiwi_backup_s3_access_key }}"
+        AWS_SECRET_ACCESS_KEY: "{{ vault_kiwi_backup_s3_secret_key }}"
+  loop_control:
+    loop_var: kiwi_sidecar_env
+    label: "{{ kiwi_sidecar_env.name }}"
+  no_log: true
+
+- name: Template the indexer compose override
+  ansible.builtin.template:
+    src: indexer-override.yml.j2
+    dest: "{{ kiwi_dir }}/indexer/docker-compose.override.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Template pg_hba.conf
+  # No secrets. 0644 so the postgres user (999) in the container can read it.
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "{{ kiwi_dir }}/indexer/pg_hba.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload Kiwi Postgres
+
+- name: Load the indexer image
+  ansible.builtin.include_tasks: image.yml
+  vars:
+    kiwi_image_project: indexer
+    kiwi_image_name: "{{ kiwi_indexer_image }}"
+
+- name: Start Postgres first
+  community.docker.docker_compose_v2:
+    project_src: "{{ kiwi_dir }}/indexer"
+    services: [db]
+    state: present
+    wait: true
+
+- name: Ensure Kiwi's roles, databases and the vector extension
+  # WHAT: idempotent SQL: roles (password set every run, so a vault rotation
+  #   applies), one database per service, no cross-database CONNECT, the GPU
+  #   role as a member of `indexer`, and `CREATE EXTENSION vector` (only a
+  #   superuser may run it; kiwi's migrations do not).
+  # WHY: kiwi treats Postgres as external and expects this done (kiwi
+  #   docs/v2/deploy.md §3). In a task, not docker-entrypoint-initdb.d, so it
+  #   also converges an existing data dir.
+  # Passwords go in on stdin, never on the command line.
+  ansible.builtin.command:
+    argv: [docker, compose, exec, -T, db, psql, -U, postgres, -v, ON_ERROR_STOP=1, -q, -f, "-"]
+    chdir: "{{ kiwi_dir }}/indexer"
+    stdin: "{{ lookup('ansible.builtin.template', 'ensure-db.sql.j2') }}"
+  changed_when: false
+  no_log: true
+
+- name: Start the indexer stack
+  # migrate runs first (depends_on in kiwi's compose file), then api, ui,
+  # worker-cpu. The dev-profile services (postgres, s3) stay off.
+  community.docker.docker_compose_v2:
+    project_src: "{{ kiwi_dir }}/indexer"
+    state: present
+    remove_orphans: true
+    wait: true
+    wait_timeout: 600

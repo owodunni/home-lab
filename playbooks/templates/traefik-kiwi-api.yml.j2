@@ -1,0 +1,19 @@
+# Traefik dynamic config for Kiwi indexer API — managed by Ansible, do not edit.
+#
+# Wildcard cert via certResolver (traefik-wildcard-tls.yml.j2). Traefik is
+# co-located with the service, so the upstream is loopback. NOT behind
+# forward-auth: the crawler and the web call it with bearer tokens (KIWI_TOKENS).
+
+http:
+  routers:
+    kiwi-api:
+      rule: "Host(`{{ kiwi_api_hostname }}`)"
+      service: kiwi-api
+      tls:
+        certResolver: letsencrypt
+
+  services:
+    kiwi-api:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:{{ kiwi_api_port }}"

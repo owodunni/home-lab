@@ -133,6 +133,9 @@ monitoring_blackbox_services:
   grafana: {kind: app, url: "https://grafana.{{ traefik_domain }}"}
   authentik: {kind: app, url: "https://auth.{{ traefik_domain }}"}
   garage: {kind: app, url: "https://s3.{{ traefik_domain }}"}
+  # Kiwi API: bearer-token auth, but /v1/health is open, so the probe reaches
+  # the real service (503 when Postgres is down).
+  kiwi-api: {kind: app, url: "https://kiwi-api.{{ traefik_domain }}/v1/health"}
   # Forward-auth apps: probed for cert coverage, excluded from the liveness alert.
   # Prometheus/Alertmanager sit behind the same Authentik forward-auth as the
   # *arr apps (they have no native auth), so an unauthenticated probe only reaches
@@ -144,6 +147,10 @@ monitoring_blackbox_services:
   sonarr: {kind: edge, url: "https://sonarr.{{ traefik_domain }}"}
   prowlarr: {kind: edge, url: "https://prowlarr.{{ traefik_domain }}"}
   qbittorrent: {kind: edge, url: "https://qbittorrent.{{ traefik_domain }}"}
+  # Kiwi browser UIs: forward-auth, no login of their own.
+  kiwi: {kind: edge, url: "https://kiwi.{{ traefik_domain }}"}
+  kiwi-indexer: {kind: edge, url: "https://kiwi-indexer.{{ traefik_domain }}"}
+  kiwi-crawler: {kind: edge, url: "https://kiwi-crawler.{{ traefik_domain }}"}
   # Loki's push route sits behind a Traefik basic-auth middleware, so an
   # unauthenticated probe only reaches the 401 challenge (Traefik up, backend
   # unverified) — same false-green as forward-auth. Cert coverage only.

@@ -1,16 +1,167 @@
 ---
-# Kiwi — visual search engine (crawler + indexer + web), see ~/Prog/kiwi.
-# Only the S3 storage exists so far; the app deploy comes later.
+# Kiwi — visual search engine (crawler + indexer + web). Code: the kiwi repo
+# (github.com/owodunni/kiwi). Deployed by playbooks/kiwi.yml; design in
+# docs/superpowers/specs/2026-12-05-kiwi-deploy-design.md; runbook in
+# docs/kiwi.md.
 #
-# Buckets mirror the two hand-offs in kiwi's ARCHITECTURE.md:
-#   kiwi-inbox  — crawler writes drops, indexer reads + deletes them
-#   kiwi-thumbs — indexer writes thumbnails, web reads them
-# One key per bucket (key name = bucket name), provisioned by playbooks/kiwi.yml.
+# Shared by the three Kiwi groups ([kiwi_indexer], [kiwi_crawler], [kiwi_web]
+# are children of [kiwi]). Per-part config is in group_vars/kiwi_<part>/.
+# Secrets: group_vars/kiwi/vault.yml (vault_kiwi_*), see scripts/kiwi-vault-gen.sh.
+
+# ============================================================================
+# Source and images — built on the controller, loaded onto each host
+# ============================================================================
+# WHAT: like mailcow, we run kiwi's OWN compose files (indexer/, crawler/, web/)
+#   plus a templated docker-compose.override.yml. UNLIKE mailcow, the hosts do
+#   not clone the repo: the controller (the machine that runs Ansible) builds
+#   the images from its local kiwi checkout, copies them to the hosts with
+#   `docker save`/`docker load`, and copies only the compose files.
+# WHY: the kiwi repo is private (a clone needs a deploy key on every host),
+#   and a Node build on the Pi is slow and wears its eMMC. No registry is
+#   needed until Forgejo exists (docs/superpowers/specs/2026-11-20-forgejo-design.md).
+# RESOLVES: a deploy that needs no repo credentials on the hosts and no build
+#   toolchain on the Pi.
 #
-# NOT backed up and NOT in backup_mirror_buckets: inbox is a transient queue and
-# thumbs are regenerable from the indexer, so an offsite copy buys nothing.
+# The image tag is the checkout's commit (git rev-parse --short=12 HEAD). The
+# role refuses a dirty checkout, so a tag always names real code. To deploy a
+# release: check it out in kiwi_src_dir, then `make app service=kiwi`.
+#
+# Path to the kiwi checkout ON THE CONTROLLER. Override per run with
+# KIWI_SRC=/path/to/kiwi make app service=kiwi.
+kiwi_src_dir: "{{ lookup('ansible.builtin.env', 'KIWI_SRC', default='~/Prog/kiwi') | expanduser }}"
+
+# Where the controller writes the image tarballs before it copies them. Kept
+# outside kiwi_src_dir so the build never makes the checkout dirty.
+kiwi_image_cache_dir: "{{ '~/.cache/kiwi-images' | expanduser }}"
+
+# Set true (-e kiwi_allow_dirty=true) only to test uncommitted kiwi code. The
+# tag then gets a "-dirty" suffix and is rebuilt on every run.
+kiwi_allow_dirty: false
+
+# Image names. One image per kiwi project; each compose file runs several
+# services (migrate, api, ...) from it.
+kiwi_indexer_image: "kiwi-indexer"
+kiwi_crawler_image: "kiwi-crawler"
+kiwi_web_image: "kiwi-web"
+
+# Root of the deployed compose projects on each host (one subdir per project).
+kiwi_dir: /opt/kiwi
+
+# ============================================================================
+# Hostnames (Traefik routes, AdGuard rewrites, blackbox registry)
+# ============================================================================
+# All under the *.jardoole.xyz wildcard cert. Browser UIs sit behind Authentik
+# forward-auth (none of them has its own login). The API uses kiwi's own bearer
+# tokens (KIWI_TOKENS) and is called by the crawler and the web.
+kiwi_web_hostname: "kiwi.{{ traefik_domain }}"
+kiwi_api_hostname: "kiwi-api.{{ traefik_domain }}"
+kiwi_indexer_ui_hostname: "kiwi-indexer.{{ traefik_domain }}"
+kiwi_crawler_ui_hostname: "kiwi-crawler.{{ traefik_domain }}"
+
+# Loopback ports. Fixed by kiwi's compose files (the containers listen on
+# these); the compose files take only the bind address from .env.
+kiwi_api_port: 4000
+kiwi_indexer_ui_port: 8092
+kiwi_crawler_ui_port: 8091
+kiwi_web_port: 3000
+
+# ============================================================================
+# Cross-host addresses
+# ============================================================================
+# The indexer host's LAN IP. The crawler reaches Postgres on it, and the crawl
+# container (inside the VPN) needs it pinned for S3 and the API (see
+# group_vars/kiwi_crawler). From the inventory, so a move needs no edit here.
+kiwi_indexer_host: "{{ groups['kiwi_indexer'][0] }}"
+kiwi_indexer_ip: "{{ hostvars[kiwi_indexer_host]['ansible_host'] }}"
+
+# Postgres (on the indexer host). Published on the LAN for the crawler and the
+# GPU worker; see group_vars/kiwi_indexer for pg_hba and the firewall rule.
+kiwi_postgres_port: 5432
+kiwi_crawler_db: crawler
+kiwi_crawler_db_user: crawler
+kiwi_indexer_db: indexer
+kiwi_indexer_db_user: indexer
+# Separate login role for the GPU worker on the developer PC (member of
+# `indexer`), so pg_hba can block that PC without touching the indexer.
+kiwi_indexer_gpu_db_user: indexer_gpu
+
+# ============================================================================
+# Garage S3
+# ============================================================================
 kiwi_s3_endpoint: "https://s3.jardoole.xyz"
+kiwi_s3_hostname: "s3.jardoole.xyz"
 # Must match garage_s3_region in group_vars/ingress/main.yml.
 kiwi_s3_region: "garage"
+
+# V2 buckets (kiwi docs/garage-s3.md). Each has one writer.
+#   kiwi-raw    — crawler writes original images; indexer reads + purges
+#                 unsafe/blocked ones; GPU worker reads.
+#   kiwi-media  — indexer writes derived images (thumbnails, pages).
+#   kiwi-models — GPU worker uploads the query text model; indexer API reads it.
+# NOT backed up and NOT in backup_mirror_buckets: images can be crawled again,
+# derived images and the model can be made again (kiwi's own decision). Only
+# Postgres is backed up (group_vars/kiwi_indexer, bucket kiwi-postgres-backup).
+kiwi_raw_s3_bucket: "kiwi-raw"
+kiwi_media_s3_bucket: "kiwi-media"
+kiwi_models_s3_bucket: "kiwi-models"
+# restic repo of the Postgres dumps. Backed up offsite (backup_mirror_buckets).
+# Replaces the kiwi guide's own pg_dump job and its kiwi-backup bucket.
+kiwi_backup_s3_bucket: "kiwi-postgres-backup"
+
+# MVP buckets. Kept only for the one-time cut-over (docs/kiwi.md); remove them
+# and their keys after it. kiwi-inbox: the MVP crawler's drops + state;
+# kiwi-thumbs: MVP thumbnails.
 kiwi_inbox_s3_bucket: "kiwi-inbox"
 kiwi_thumbs_s3_bucket: "kiwi-thumbs"
+
+# Keys and their grants, provisioned by the first play in playbooks/kiwi.yml.
+# One key per CLIENT (not per bucket) because the clients need different
+# rights on the same bucket. Flags are `garage bucket allow` flags. Garage's
+# --write includes delete.
+kiwi_garage_keys:
+  - name: kiwi-crawler
+    access_key: "{{ vault_kiwi_crawler_s3_access_key }}"
+    secret_key: "{{ vault_kiwi_crawler_s3_secret_key }}"
+  - name: kiwi-indexer
+    access_key: "{{ vault_kiwi_indexer_s3_access_key }}"
+    secret_key: "{{ vault_kiwi_indexer_s3_secret_key }}"
+  - name: kiwi-gpu
+    access_key: "{{ vault_kiwi_gpu_s3_access_key }}"
+    secret_key: "{{ vault_kiwi_gpu_s3_secret_key }}"
+  # Postgres backups (restic sidecar on the indexer host). Key name = bucket
+  # name, the lab's convention for backup keys.
+  - name: "{{ kiwi_backup_s3_bucket }}"
+    access_key: "{{ vault_kiwi_backup_s3_access_key }}"
+    secret_key: "{{ vault_kiwi_backup_s3_secret_key }}"
+  # MVP keys (key name = bucket name, as first provisioned). Cut-over only.
+  - name: "{{ kiwi_inbox_s3_bucket }}"
+    access_key: "{{ vault_kiwi_inbox_s3_access_key }}"
+    secret_key: "{{ vault_kiwi_inbox_s3_secret_key }}"
+  - name: "{{ kiwi_thumbs_s3_bucket }}"
+    access_key: "{{ vault_kiwi_thumbs_s3_access_key }}"
+    secret_key: "{{ vault_kiwi_thumbs_s3_secret_key }}"
+
+kiwi_garage_grants:
+  # Crawler only uploads (PutObject; checked in kiwi crawler/src/raw.ts).
+  - {bucket: "{{ kiwi_raw_s3_bucket }}", key: kiwi-crawler, flags: "--write"}
+  # Indexer reads raw images and deletes unsafe/blocked ones.
+  - {bucket: "{{ kiwi_raw_s3_bucket }}", key: kiwi-indexer, flags: "--read --write"}
+  - {bucket: "{{ kiwi_media_s3_bucket }}", key: kiwi-indexer, flags: "--read --write"}
+  - {bucket: "{{ kiwi_models_s3_bucket }}", key: kiwi-indexer, flags: "--read"}
+  # GPU worker (developer PC): reads images, uploads the query text model.
+  - {bucket: "{{ kiwi_raw_s3_bucket }}", key: kiwi-gpu, flags: "--read"}
+  - {bucket: "{{ kiwi_media_s3_bucket }}", key: kiwi-gpu, flags: "--read"}
+  - {bucket: "{{ kiwi_models_s3_bucket }}", key: kiwi-gpu, flags: "--read --write"}
+  - {bucket: "{{ kiwi_backup_s3_bucket }}", key: "{{ kiwi_backup_s3_bucket }}", flags: "--read --write"}
+  # MVP buckets, cut-over only (the crawler's copy-mvp-images reads kiwi-inbox).
+  - {bucket: "{{ kiwi_inbox_s3_bucket }}", key: "{{ kiwi_inbox_s3_bucket }}", flags: "--read --write"}
+  - {bucket: "{{ kiwi_thumbs_s3_bucket }}", key: "{{ kiwi_thumbs_s3_bucket }}", flags: "--read --write"}
+
+# ============================================================================
+# API tokens (indexer KIWI_TOKENS)
+# ============================================================================
+# The indexer turns auth off if KIWI_TOKENS is unset, so this list must never
+# be empty. Scopes: kiwi indexer/src auth.py.
+kiwi_tokens:
+  - {name: crawler, token: "{{ vault_kiwi_crawler_token }}", scopes: [crawler]}
+  - {name: web, token: "{{ vault_kiwi_web_token }}", scopes: [search]}

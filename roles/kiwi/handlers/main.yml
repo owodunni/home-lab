@@ -1,0 +1,8 @@
+---
+- name: Reload Kiwi Postgres
+  # A running server reads pg_hba.conf only on reload. On a first deploy the
+  # server starts with the new file, and the reload is a no-op.
+  ansible.builtin.command:
+    argv: [docker, compose, exec, -T, db, psql, -U, postgres, -c, "SELECT pg_reload_conf()"]
+    chdir: "{{ kiwi_dir }}/indexer"
+  changed_when: true

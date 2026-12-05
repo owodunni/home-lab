@@ -1,0 +1,32 @@
+# Kiwi crawler compose override — managed by Ansible (roles/kiwi), do not edit.
+# Merged by `docker compose` with kiwi's own docker-compose.yml (copied from
+# the controller's kiwi checkout). `!reset` / `!override` need docker compose
+# >= 2.24.4 (see indexer-override.yml.j2).
+
+# Project name: names the containers (kiwi-crawler-<service>-1) and the network.
+# Also what `docker compose` in this dir uses, e.g. the backup tooling.
+name: kiwi-crawler
+
+{% set logging = 'logging: {driver: json-file, options: {max-size: "20m", max-file: "3"}}' %}
+services:
+{% for name in ['migrate', 'app', 'crawl'] %}
+  {{ name }}:
+    image: "{{ kiwi_crawler_image }}:{{ kiwi_image_tag }}"
+    build: !reset null
+    pull_policy: never
+    {{ logging }}
+{% endfor %}
+
+  gluetun:
+    image: "{{ kiwi_gluetun_image }}"
+    environment:
+      # The crawl container shares this network namespace. Let it reach the
+      # indexer host on the LAN (Postgres, Garage and the API via Traefik).
+      FIREWALL_OUTBOUND_SUBNETS: "{{ kiwi_indexer_ip }}/32"
+      DNS_REBINDING_PROTECTION_EXEMPT_HOSTNAMES: "{{ kiwi_crawl_lan_hostnames | join(',') }}"
+    # Proton's DNS gives the public Cloudflare records: pin the LAN names.
+    extra_hosts: !override
+{% for name in kiwi_crawl_lan_hostnames %}
+      - "{{ name }}:{{ kiwi_indexer_ip }}"
+{% endfor %}
+    {{ logging }}

@@ -1,0 +1,26 @@
+-- Kiwi roles and databases — rendered by roles/kiwi (tasks/indexer.yml), run
+-- as the superuser on every deploy. Idempotent.
+{% set roles = {
+  kiwi_crawler_db_user: vault_kiwi_crawler_db_password,
+  kiwi_indexer_db_user: vault_kiwi_indexer_db_password,
+  kiwi_indexer_gpu_db_user: vault_kiwi_indexer_gpu_db_password,
+} %}
+{% for role, password in roles.items() %}
+SELECT format('CREATE ROLE %I LOGIN', '{{ role }}')
+  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ role }}') \gexec
+ALTER ROLE "{{ role }}" WITH LOGIN PASSWORD '{{ password | replace("'", "''") }}';
+{% endfor %}
+
+{% for db, owner in {kiwi_crawler_db: kiwi_crawler_db_user, kiwi_indexer_db: kiwi_indexer_db_user}.items() %}
+SELECT format('CREATE DATABASE %I OWNER %I', '{{ db }}', '{{ owner }}')
+  WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ db }}') \gexec
+REVOKE CONNECT ON DATABASE "{{ db }}" FROM PUBLIC;
+{% endfor %}
+
+-- The GPU worker reads works/images and writes model output, leases and
+-- failure counts in the indexer database: the indexer's rights, own login.
+GRANT CONNECT ON DATABASE "{{ kiwi_indexer_db }}" TO "{{ kiwi_indexer_gpu_db_user }}";
+GRANT "{{ kiwi_indexer_db_user }}" TO "{{ kiwi_indexer_gpu_db_user }}";
+
+\connect "{{ kiwi_indexer_db }}"
+CREATE EXTENSION IF NOT EXISTS vector;
