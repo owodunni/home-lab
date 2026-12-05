@@ -3,6 +3,21 @@
 # indexer/docker-compose.yml with a templated override (Postgres, backups,
 # image tag). See group_vars/kiwi_indexer/main.yml.
 
+- name: Assert the GPU GIDs fact is present
+  # The api container gets /dev/dri and the video/render GIDs in group_add for
+  # the query text model on the iGPU (group_vars/kiwi_indexer). The GIDs come
+  # from playbooks/gpu-drivers.yml (system layer), the same as Immich and
+  # Jellyfin. Fail here rather than template an empty group_add: kiwi would
+  # then fall back to the CPU with only a log line.
+  ansible.builtin.assert:
+    that:
+      - ansible_local.media_gpu.video_gid is defined
+      - ansible_local.media_gpu.render_gid is defined
+    fail_msg: >-
+      Missing ansible_local.media_gpu.{video,render}_gid. Run the system layer
+      (playbooks/gpu-drivers.yml) on this host first: it installs the Intel
+      drivers and records the GPU GIDs that Kiwi's group_add needs.
+
 - name: Resolve the kiwi image tag
   ansible.builtin.include_tasks: source.yml
 

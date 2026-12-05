@@ -77,6 +77,41 @@ kiwi_user: "me"
 kiwi_ranker: "best-v1"
 
 # ============================================================================
+# Query text model on valen's Intel iGPU (OpenVINO)
+# ============================================================================
+# WHAT: the `api` container gets /dev/dri, the host's video/render GIDs and
+#   KIWI_TEXT_DEVICE=openvino. Kiwi's image (openvino extra + Intel OpenCL
+#   driver) then runs the SigLIP 2 text tower on the iGPU in fp16.
+# WHY: kiwi's design (docs/v2/README.md §5, R3) puts the query text model on
+#   the iGPU: about 55 GFLOP per query is too slow for the search p95 target
+#   (< 500 ms) on the N150 CPU. Kiwi's compose file has no /dev/dri (a host
+#   without a GPU could not start it), so the override adds it here.
+# Resolves: design spec issue 3 (the iGPU claim did not match the code).
+# The GIDs are the local facts from playbooks/gpu-drivers.yml (system layer),
+# the same as Jellyfin and Immich; roles/kiwi asserts them. The container user
+# is uid 1000 (`kiwi`): /dev/dri/renderD128 is root:render 0660, so the render
+# GID in group_add is what opens it (video is for card0, as Immich).
+# If OpenVINO cannot open the GPU, kiwi logs a warning and uses the CPU. To
+# force the CPU: set kiwi_text_device to "cpu" and redeploy.
+# OPEN: measure on valen (`docker compose run --rm --no-deps api bench text`
+#   in /opt/kiwi/indexer): p95 latency and the api container's RAM against its
+#   1536m limit (OpenVINO compiles the fp32 ONNX file to fp16 on start).
+# The iGPU is now shared four ways (Jellyfin, Immich transcode, Immich ML,
+# Kiwi search): a transcode can slow a search (kiwi docs/v2/README.md §10,
+# question 5).
+kiwi_text_device: "openvino"
+# Only the services that get the iGPU. The crawler and the web search through
+# `api`. `ui` (the operator's LAN page) keeps the CPU: fewer containers on
+# the shared iGPU, and one less copy of the model in GPU memory.
+kiwi_igpu_services:
+  - api
+kiwi_igpu_devices:
+  - /dev/dri:/dev/dri
+kiwi_igpu_group_add:
+  - "{{ ansible_local.media_gpu.video_gid }}"
+  - "{{ ansible_local.media_gpu.render_gid }}"
+
+# ============================================================================
 # Backups — pg_dump -> restic -> Garage (local on valen, mirrored offsite)
 # ============================================================================
 # WHAT: two pg-dump sidecars (one per database) write custom-format dumps to a

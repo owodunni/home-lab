@@ -26,6 +26,15 @@ services:
     extra_hosts: !override
       - "{{ kiwi_s3_hostname }}:{{ kiwi_indexer_ip }}"
     {{ logging }}
+{% if name in kiwi_igpu_services %}
+    # Query text model on the Intel iGPU (OpenVINO). /dev/dri + the host's
+    # video/render GIDs (gpu-drivers.yml facts) let the kiwi user (uid 1000)
+    # open the render node. See group_vars/kiwi_indexer/main.yml.
+    devices: {{ kiwi_igpu_devices | to_json }}
+    group_add: {{ kiwi_igpu_group_add | map('string') | list | to_json }}
+    environment:
+      KIWI_TEXT_DEVICE: "{{ kiwi_text_device }}"
+{% endif %}
 {% if name == 'migrate' %}
     depends_on:
       db:
