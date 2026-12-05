@@ -47,11 +47,12 @@ Apple Silicon Mac, Docker Desktop emulates amd64 for the indexer build.
 
 ## First deploy
 
-1. **Secrets.** `scripts/kiwi-vault-gen.sh`, then add its output to
-   `group_vars/kiwi/vault.yml` with `uv run ansible-vault edit` (do not replace
-   the file: it holds the MVP keys). Add `vault_kiwi_wireguard_private_key`
-   from a new ProtonVPN WireGuard config (server SE#402, or change
-   `kiwi_wireguard_*` in `group_vars/kiwi_crawler/main.yml`).
+1. **Secrets.** Run `scripts/kiwi-vault-gen.sh` (`--dry-run` lists what is
+   missing). It adds every missing `vault_kiwi_*` secret to
+   `group_vars/kiwi/vault.yml`, encrypted, and keeps the values that exist.
+   It asks for the one it cannot generate: the PrivateKey of a new ProtonVPN
+   WireGuard config (server SE#402, or change `kiwi_wireguard_*` in
+   `group_vars/kiwi_crawler/main.yml`). Safe to run again. Commit the vault.
 2. **DNS.** The router needs an A-record `pi4.jardoole.xyz` for pi-cm5-4 (the
    AdGuard rewrites point at it). Then `make app service=adguard`.
 3. **Ingress on pi-cm5-4.** It is new in `[ingress]`: `make ingress`.
