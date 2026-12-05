@@ -79,10 +79,12 @@ Jellyfin and Immich.
 
 1. **Secrets.** Run `scripts/kiwi-vault-gen.sh` (`--dry-run` lists what is
    missing). It adds every missing `vault_kiwi_*` secret to
-   `group_vars/kiwi/vault.yml`, encrypted, and keeps the values that exist.
-   It asks for the one it cannot generate: the PrivateKey of a new ProtonVPN
-   WireGuard config (server SE#402, or change `kiwi_wireguard_*` in
-   `group_vars/kiwi_crawler/main.yml`). Safe to run again. Commit the vault.
+   `group_vars/kiwi/vault.yml`, and the Tempo secrets (see Tracing) to
+   `group_vars/all/vault.yml` and `group_vars/monitoring/vault.yml`, all
+   encrypted, and keeps the values that exist. It asks for the one it cannot
+   generate: the PrivateKey of a new ProtonVPN WireGuard config (server
+   SE#402, or change `kiwi_wireguard_*` in
+   `group_vars/kiwi_crawler/main.yml`). Safe to run again. Commit the vaults.
 2. **DNS.** The router needs an A-record `pi4.jardoole.xyz` for pi-cm5-4 (the
    AdGuard rewrites point at it). Then `make app service=adguard`.
 3. **Ingress on pi-cm5-4.** It is new in `[ingress]`: `make ingress`.
@@ -134,16 +136,17 @@ in Grafana: Explore -> Tempo (search by `service.name`, e.g. `indexer-api`).
   `group_vars/monitoring/main.yml`. Traces are kept 14 days, not backed up.
 - Turn it off: `kiwi_tracing_enabled: false`, then `make app service=kiwi`.
 
-**First setup (once).** Secrets:
+**First setup (once).** Secrets: `scripts/kiwi-vault-gen.sh` adds them (step 1
+of the first deploy). They are:
 
-```bash
-# 1. Push password + its Traefik hash (same password in both)
-pw=$(openssl rand -hex 32)
-openssl passwd -apr1 "$pw"   # -> vault_tempo_push_htpasswd (group_vars/monitoring/vault.yml)
-echo "$pw"                   # -> vault_tempo_push_password (group_vars/all/vault.yml)
-# 2. Garage key pair for the tempo bucket -> group_vars/monitoring/vault.yml
-scripts/garage-keygen.sh vault_tempo_s3
-```
+| Var | Vault | What |
+|---|---|---|
+| `vault_tempo_push_password` | `group_vars/all` | push password, sent by Kiwi |
+| `vault_tempo_push_htpasswd` | `group_vars/monitoring` | apr1 hash of that password, for Traefik (bare hash, no `otlp:`) |
+| `vault_tempo_s3_access_key` / `_secret_key` | `group_vars/monitoring` | Garage key pair for the `tempo` bucket |
+
+If only the hash is in the vault, the script stops: a new password would not
+match it. Delete the hash and run the script again to generate both.
 
 Then `make app service=adguard` (the `tempo` rewrite), `make monitoring`
 (Tempo + the Grafana data source), `make app service=kiwi`.
