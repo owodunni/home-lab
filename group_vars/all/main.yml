@@ -194,7 +194,11 @@ backup_freshness_schedule: "*-*-* *:25:00"
 # happens the alloy role fails with "A later version is already installed"
 # (it will not downgrade) until this pin is bumped to match. pi-cm5-1 drifted to
 # 1.18.0 that way; bump to catch the fleet up. Bumped 2026-07-23.
-alloy_version: "1.18.0"
+# Bumped 2026-12-05 to 1.22.0: pi-cm5-1 drifted again (dist-upgrade on
+# 2026-11-15), and the alloy failure dropped it from the rest of `make
+# monitoring`, so Loki/Tempo/Prometheus/Grafana never ran there. The rest of
+# the fleet (no Grafana apt repo) moves 1.18.0 -> 1.22.0 on the next deploy.
+alloy_version: "1.22.0"
 
 # Least privilege instead of running Alloy as root: systemd-journal grants read
 # on the journal (every host); docker grants read on the socket, added ONLY on
