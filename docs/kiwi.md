@@ -45,6 +45,25 @@ The controller needs git access to the private kiwi repo (`kiwi_repo`, SSH by
 default) and Docker with buildx. valen is amd64, the Pi arm64: on an
 Apple Silicon Mac, Docker Desktop emulates amd64 for the indexer build.
 
+### Query text model (iGPU)
+
+The indexer `api` runs the query text model (SigLIP 2 text tower) on valen's
+Intel iGPU with OpenVINO, fp16. The override gives `api` `/dev/dri`, the
+host's `video`/`render` GIDs (facts from `playbooks/gpu-drivers.yml`, system
+layer) and `KIWI_TEXT_DEVICE=openvino`. Values: `kiwi_text_device` and
+`kiwi_igpu_*` in `group_vars/kiwi_indexer/main.yml`. The iGPU is shared with
+Jellyfin and Immich.
+
+- **Check:** `docker compose logs api | grep "text model"` in
+  `/opt/kiwi/indexer`. Expect `OpenVINO GPU, fp16`. A warning `OpenVINO GPU is
+  not available ... using the CPU` means the container cannot open the GPU:
+  search still works, but slower.
+- **Measure:** `docker compose run --rm --no-deps api bench text` (add
+  `--n 200` for more queries). It prints the load time, the first query and
+  p50/p95 of warm queries. Target: search p95 under 500 ms.
+- **Back to the CPU:** set `kiwi_text_device: "cpu"` and
+  `make app service=kiwi`. No image change.
+
 ## First deploy
 
 1. **Secrets.** Run `scripts/kiwi-vault-gen.sh` (`--dry-run` lists what is

@@ -115,6 +115,15 @@ Postgres superuser + three role passwords, three Garage key pairs, two API token
    valen's iGPU (OpenVINO). The image installs CPU `onnxruntime` and the compose
    has no `/dev/dri`. Either accept CPU (measure query latency on the N150) or
    add the OpenVINO execution provider + `/dev/dri` + `group_add` (as Immich).
+   **Done (2026-12-05): iGPU, with a CPU fallback.** Kiwi: an `openvino` extra
+   (the OpenVINO runtime; `onnxruntime-openvino` has no Python 3.14 wheel), the
+   image builds with it by default and has the Intel OpenCL driver, and
+   `KIWI_TEXT_DEVICE=openvino` runs the text tower on the GPU in fp16. If the
+   GPU is not available, kiwi logs a warning and uses the CPU. Here: the
+   override gives only `api` `/dev/dri`, the `video`/`render` GIDs
+   (`ansible_local.media_gpu`, asserted in `roles/kiwi/tasks/indexer.yml`) and
+   `KIWI_TEXT_DEVICE` (`group_vars/kiwi_indexer/main.yml`). Still to do:
+   measure p95 and RAM on valen (`docs/kiwi.md`, "Query text model").
 4. **Private repo, images built on the host.** The kiwi repo is private, so the
    clone needs a read-only deploy key (vault). Building on the hosts is slow and
    wears the Pi eMMC (`pnpm install` of Node 26). Proposal: kiwi CI builds
