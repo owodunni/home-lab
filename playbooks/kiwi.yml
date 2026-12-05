@@ -25,7 +25,7 @@
 #   - Authentik proxy providers for the three forward-auth names (docs/kiwi.md).
 #
 # Vault vars required in group_vars/kiwi/vault.yml: see
-# scripts/kiwi-vault-gen.sh (prints every generated one) and docs/kiwi.md.
+# scripts/kiwi-vault-gen.sh (adds every missing one to the vault) and docs/kiwi.md.
 #
 # Order: indexer first. The crawler and the web are its clients, and the
 # indexer play creates the crawler's database.
